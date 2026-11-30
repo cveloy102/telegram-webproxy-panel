@@ -1,12 +1,29 @@
 """Connection-only AmneziaVPN export, matching the client's AWG import schema.
 
-No database writes or server credentials; the existing native config remains intact.
+No database writes or server credentials; the native .conf download is unchanged.
+Only the copy embedded for AmneziaVPN keeps a single IPv4 Address (see ipv4_only).
 """
 import base64
 import configparser
+import ipaddress
 import json
+import re
 import struct
 import zlib
+
+
+def ipv4_only(conf, address):
+    """AmneziaVPN desktop (5.1.x, Linux/macOS) parses Address as one IPv4 subnet,
+    so a dual-stack value assigns a wrong IPv4 and traffic is dropped (upstream
+    amnezia-client#3271, #1630). The server has no IPv6 egress, so dropping the IPv6
+    address costs nothing; AllowedIPs keeps ::/0 so IPv6 still cannot leak outside."""
+    v4 = [v.strip() for v in address.split(',')
+          if v.strip() and ipaddress.ip_interface(v.strip()).version == 4]
+    if not v4 or len(v4) == len(address.split(',')):
+        return conf, address
+    single = v4[0]
+    line = re.compile(r'^(Address\s*=\s*).*$', re.MULTILINE)
+    return line.sub(lambda m: m.group(1) + single, conf, count=1), single
 
 
 def vpn_key(conf, name):
@@ -14,10 +31,11 @@ def vpn_key(conf, name):
     parser.optionxform = str
     parser.read_string(conf)
     interface, peer = parser['Interface'], parser['Peer']
+    conf, address = ipv4_only(conf, interface['Address'])
     host, port = peer['Endpoint'].rsplit(':', 1)
     client = {
         'config': conf, 'hostName': host.strip('[]'), 'port': int(port),
-        'client_priv_key': interface['PrivateKey'], 'client_ip': interface['Address'],
+        'client_priv_key': interface['PrivateKey'], 'client_ip': address,
         'server_pub_key': peer['PublicKey'], 'psk_key': peer.get('PresharedKey', ''),
         'mtu': interface['MTU'], 'persistent_keep_alive': peer['PersistentKeepalive'],
         'allowed_ips': [v.strip() for v in peer['AllowedIPs'].split(',')],

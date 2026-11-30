@@ -56,10 +56,13 @@ class AmneziaExportTests(unittest.TestCase):
         self.assertEqual(container['container'],'amnezia-awg')
         self.assertTrue(container['awg']['isThirdPartyConfig'])
         client=json.loads(container['awg']['last_config'])
-        self.assertEqual(client['config'],CONF)
+        # AmneziaVPN desktop breaks on a dual-stack Address: embed IPv4 only.
+        self.assertEqual(client['config'],CONF.replace('Address = 10.77.0.2/32, fd77:77::2/128','Address = 10.77.0.2/32'))
+        embedded=configparser.ConfigParser();embedded.optionxform=str;embedded.read_string(client['config'])
+        self.assertEqual(embedded['Interface']['Address'],client['client_ip'])
         self.assertEqual(client['hostName'],'vpn.example.com')
         self.assertEqual(client['port'],51820)
-        self.assertEqual(client['client_ip'],'10.77.0.2/32, fd77:77::2/128')
+        self.assertEqual(client['client_ip'],'10.77.0.2/32')
         self.assertEqual(client['allowed_ips'],['0.0.0.0/0','::/0'])
         self.assertEqual(client['mtu'],'1280')
         self.assertEqual(client['persistent_keep_alive'],'25')
@@ -72,6 +75,12 @@ class AmneziaExportTests(unittest.TestCase):
         self.assertEqual(client['server_pub_key'],native['Peer']['PublicKey'])
         for field in ('userName','password','private_key','api_key'):
             self.assertNotIn(field,profile)
+
+    def test_single_ipv4_address_is_passed_through(self):
+        conf=CONF.replace('Address = 10.77.0.2/32, fd77:77::2/128','Address = 10.77.0.2/32')
+        client=json.loads(decode(vpn_key(conf,'x'))['containers'][0]['awg']['last_config'])
+        self.assertEqual(client['config'],conf)
+        self.assertEqual(client['client_ip'],'10.77.0.2/32')
 
 
 if __name__=='__main__':unittest.main()
