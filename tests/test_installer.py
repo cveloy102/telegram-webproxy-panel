@@ -102,9 +102,9 @@ with tempfile.TemporaryDirectory() as folder:
             terminal.expect('Выйти');terminal.expect('Выбор [Enter — 1]: ');terminal.send('\n')
             terminal.expect('без https://): ');terminal.send('tg.hl100.ru\n')
             terminal.expect('IP этого сервера [Enter — 45.67.202.147]: ');terminal.send('\n')
-            terminal.expect('✓ tg.hl100.ru')
             terminal.expect('Email для HTTPS-сертификата (необязательно) [Enter — пропустить]: ');terminal.send('\n')
             terminal.expect('Номера через пробел, можно добавить и позже [Enter — пропустить]: ');terminal.send('\n')
+            terminal.expect('Шаг 3 из 3');terminal.expect('tg.hl100.ru');terminal.expect('указывает на этот сервер')
             terminal.expect('Всё готово к установке');terminal.expect('TCP 80, 443')
             terminal.expect('Начать? да / нет [Enter — нет]: ');terminal.send('maybe\n')
             terminal.expect('Введи да или нет');terminal.expect('Начать? да / нет [Enter — нет]: ');terminal.send('\n')
@@ -141,11 +141,12 @@ with tempfile.TemporaryDirectory() as folder:
             terminal.expect('Введи номера');terminal.expect(pick_prompt);terminal.send('1\n')
             terminal.expect(hy2_prompt);terminal.send('tg.hl100.ru\n')
             terminal.expect('свой поддомен');terminal.expect(hy2_prompt);terminal.send('\n')
-            terminal.expect('✓ hy2.hl100.ru')
             terminal.expect(port_prompt)
             for invalid in ('abc','80','70000'):
                 terminal.send(invalid+'\n');terminal.expect('Введи номер UDP-порта');terminal.expect(port_prompt)
-            terminal.send('\n');terminal.expect('OPTIONS:');terminal.expect('\r\n');terminal.finish()
+            terminal.send('\n')
+            terminal.expect('Шаг 3 из 3');terminal.expect('hy2.hl100.ru');terminal.expect('указывает на этот сервер')
+            terminal.expect('OPTIONS:');terminal.expect('\r\n');terminal.finish()
             options=json.loads(terminal.output.split(b'OPTIONS:',1)[1].splitlines()[0])
         self.assertEqual(options['title'],'Свои люди')
         self.assertEqual(options['contact'],'')
@@ -200,39 +201,34 @@ with tempfile.TemporaryDirectory() as folder:
                 self.assertEqual(client.recv(1),b'')
         check_tcp_port(port)
 
-    def dns_dialogue(self,answers,check,**kwargs):
+    def verify(self,answers,failing,fields=('domain','awg_domain'),once=False):
+        """failing: domains whose DNS check fails (only the first time when once=True)."""
         import installer
-        options={'domain':'tg.example.com','ip':'203.0.113.10'}
-        with patch('builtins.input',side_effect=answers) as user_input,patch.object(installer,'check_dns',side_effect=check) as dns,\
+        options={'domain':'tg.example.com','ip':'203.0.113.10','awg_domain':'awg.example.com','awg_port':51820}
+        seen=set()
+        def dns(domain,address):
+            if domain in failing and not (once and domain in seen):
+                seen.add(domain);raise RuntimeError('домен пока не найден')
+        with patch('builtins.input',side_effect=answers),patch.object(installer,'check_dns',side_effect=dns) as check,\
              patch.object(installer,'flush_dns_cache'),contextlib.redirect_stdout(io.StringIO()) as output:
-            result=installer.confirm_dns(options,'awg.example.com',**kwargs)
-        return result,dns,user_input,output.getvalue()
+            installer.verify_domains(options,list(fields),'Шаг 3 из 3')
+        return options,check,output.getvalue()
 
     def test_dns_failure_offers_retry_instead_of_exiting(self):
-        result,dns,user_input,output=self.dns_dialogue([''],[RuntimeError('домен пока не найден'),None])
-        self.assertEqual(result,'awg.example.com');self.assertEqual(dns.call_count,2)
-        self.assertIn('домен пока не найден',output);self.assertIn('проверить снова',user_input.call_args[0][0])
+        options,check,output=self.verify([''],{'awg.example.com'},once=True)
+        self.assertEqual(check.call_count,4)
+        for text in ('Шаг 3 из 3','Домен пока не найден','пока не готов','проверить снова','указывает на этот сервер'):self.assertIn(text,output)
+        self.assertEqual(options['awg_domain'],'awg.example.com')
 
-    def test_dns_failure_can_switch_domain_skip_or_leave(self):
+    def test_dns_failure_can_fix_skip_or_leave(self):
         import installer
-        result,dns,_,_=self.dns_dialogue(['2'],[RuntimeError('нет'),None],retype=lambda:'vpn.example.com')
-        self.assertEqual(result,'vpn.example.com');self.assertEqual(dns.call_args[0],('vpn.example.com','203.0.113.10'))
-        with self.assertRaises(installer.Skipped):self.dns_dialogue(['3'],RuntimeError('нет'),skip='ставить без AmneziaWG')
-        with self.assertRaises(installer.Cancelled):self.dns_dialogue(['0'],RuntimeError('нет'))
-        # Without a skip option, its number is not accepted.
-        with self.assertRaises(installer.Cancelled):self.dns_dialogue(['3','0'],RuntimeError('нет'))
-
-    def test_skipped_component_is_left_out_and_others_continue(self):
-        import installer
-        options={'domain':'tg.example.com','ip':'203.0.113.10'}
-        def dns(domain,address):
-            if domain=='hy2.example.com':raise RuntimeError('домен пока не найден')
-        with patch('builtins.input',side_effect=['1 2','','3','','']),patch.object(installer,'check_dns',side_effect=dns),\
-             patch('socket.socket'),contextlib.redirect_stdout(io.StringIO()) as output:
-            added=installer.optional_protocols(options)
-        self.assertEqual(added,['AmneziaWG 3.1'])
-        self.assertNotIn('hy2_domain',options);self.assertEqual(options['awg_domain'],'awg.example.com')
-        self.assertIn('relay-panel menu',output.getvalue())
+        options,check,_=self.verify(['2','vpn.example.com'],{'awg.example.com'})
+        self.assertEqual(options['awg_domain'],'vpn.example.com');self.assertEqual(check.call_args[0],('vpn.example.com','203.0.113.10'))
+        options,_,output=self.verify(['3'],{'awg.example.com'})
+        self.assertNotIn('awg_domain',options);self.assertNotIn('awg_port',options);self.assertIn('relay-panel menu',output)
+        with self.assertRaises(installer.Cancelled):self.verify(['0'],{'awg.example.com'})
+        # The panel's own domain cannot be left out: its number is not offered.
+        with self.assertRaises(installer.Cancelled):self.verify(['3','0'],{'tg.example.com'})
 
     def test_version_dates_and_summary(self):
         import installer
@@ -253,7 +249,9 @@ with tempfile.TemporaryDirectory() as folder:
         class Tty(io.StringIO):
             def isatty(self):return True
         with patch.dict(os.environ,{'TERM':'xterm'},clear=False):
-            os.environ.pop('NO_COLOR',None)
+            os.environ.pop('NO_COLOR',None);os.environ.pop('COLORTERM',None)
+            with patch.object(sys,'stdout',Tty()),patch.dict(os.environ,{'TERM':'xterm-256color'}):self.assertEqual(installer.green('ok'),'\033[38;5;115mok\033[0m')
+            with patch.object(sys,'stdout',Tty()),patch.dict(os.environ,{'COLORTERM':'truecolor'}):self.assertEqual(installer.accent('ok'),'\033[38;2;240;68;62mok\033[0m')
             with patch.object(sys,'stdout',Tty()):self.assertEqual(installer.green('ok'),'[32mok[0m')
             with patch.object(sys,'stdout',io.StringIO()):self.assertEqual(installer.green('ok'),'ok')
             with patch.dict(os.environ,{'NO_COLOR':'1'}),patch.object(sys,'stdout',Tty()):self.assertEqual(installer.green('ok'),'ok')

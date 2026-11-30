@@ -111,7 +111,11 @@ def ask(prompt,default=None,validate=None):
     hint=f' [Enter — {default}]' if default else (' [Enter — пропустить]' if default=='' else '')
     while True:
         try:
-            with console_mode():value=input(prompt+hint+': ').strip()
+            start,reset=('\033['+colour_code('input')+'m','\033[0m') if painted() else ('','')
+            try:
+                with console_mode():value=input(prompt+hint+': '+start).strip()
+            finally:
+                if reset:sys.stdout.write(reset);sys.stdout.flush()
             # Some consoles use surrogateescape instead of raising on decode.
             # Reject those malformed bytes here before saving any user value.
             value.encode('utf-8')
@@ -145,16 +149,36 @@ def painted(stream=None):
     return tty and 'NO_COLOR' not in os.environ and os.environ.get('TERM')!='dumb'
 
 
+# Terminal 2.0 (the panel's design system): warm text, one red accent, soft green and amber.
+# Each colour: exact RGB for truecolor terminals, then the nearest of 256, then the basic 16.
+PALETTE={'accent':((240,68,62),203,'31'),'ok':((140,219,173),115,'32'),'warn':((227,176,90),179,'33'),
+         'error':((240,68,62),203,'31'),'muted':((170,167,159),248,'90'),'input':((159,211,255),117,'36'),
+         'text':((232,228,217),254,'37')}
+
+
+def colour_code(name):
+    rgb,index,basic=PALETTE[name]
+    if os.environ.get('COLORTERM','').lower() in ('truecolor','24bit'):return '38;2;%d;%d;%d'%rgb
+    if '256' in os.environ.get('TERM',''):return '38;5;'+str(index)
+    return basic
+
+
 def paint(code,text,stream=None):
     # Colour only a live terminal: logs, pipes and NO_COLOR get plain text.
     return '\033['+code+'m'+text+'\033[0m' if painted(stream) else text
 
 
-def green(text):return paint('32',text)
-def red(text,stream=None):return paint('31',text,stream)
-def yellow(text):return paint('33',text)
+def green(text):return paint(colour_code('ok'),text)
+def red(text,stream=None):return paint(colour_code('error'),text,stream)
+def yellow(text):return paint(colour_code('warn'),text)
+def accent(text):return paint(colour_code('accent'),text)
 def bold(text):return paint('1',text)
-def dim(text):return paint('90',text)
+def dim(text):return paint(colour_code('muted'),text)
+
+
+def heading(step,title):
+    """'Шаг 1 из 3 · Адрес': the step in the accent colour, the title in bold."""
+    print('\n'+accent(step)+(bold(' · '+title) if title else ''))
 
 
 def choose(items,default=None,prompt='Выбор'):
@@ -167,10 +191,6 @@ def choose(items,default=None,prompt='Выбор'):
 
 class Cancelled(Exception):
     """The person chose to leave before anything on the server was changed."""
-
-
-class Skipped(Exception):
-    """An optional component was left out during the dialogue."""
 
 
 BACKUP_NOTE='''Она лежит на этом же сервере без шифрования и содержит все ключи. Нужна, чтобы откатить этот сервер к прежнему состоянию; перед каждым обновлением такая копия делается сама.
@@ -201,59 +221,93 @@ def flush_dns_cache():
     with contextlib.suppress(OSError):subprocess.run(['resolvectl','flush-caches'],capture_output=True,timeout=10)
 
 
-def confirm_dns(options,domain,retype=None,skip=None):
-    """Check that the domain points to this server. A failure offers to retry, fix or skip instead of exiting."""
-    while True:
-        print(dim('  Проверяю, что '+domain+' указывает на этот сервер…'))
-        try:
-            check_dns(domain,options['ip'])
-            print('  '+green('✓ '+domain));return domain
-        except RuntimeError as error:print('  '+red('✗ '+domain)+': '+str(error))
-        items=[('1','проверить снова')]
-        if retype:items.append(('2','ввести другой домен'))
-        if skip:items.append(('3',skip))
-        items.append(('0','выйти, ничего не меняя'))
-        choice=menu('  '+',  '.join(k+' — '+label for k,label in items),tuple(k for k,_ in items),'1')
-        if choice=='0':raise Cancelled()
-        if choice=='2':domain=retype()
-        elif choice=='3':raise Skipped()
-        else:flush_dns_cache()
-
-
 def valid_email(value):
     if value and not re.fullmatch(r'[A-Za-z0-9._+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}',value):
         raise ValueError('Нужен email вида name@example.com или Enter, чтобы пропустить.')
     return value
 
 
+COMPONENTS=(('hy2_domain','Hysteria 2','VPN для телефона и компьютера','hysteria_install'),
+            ('awg_domain','AmneziaWG 3.1','VPN, устойчивый к блокировкам','amnezia_install'),
+            ('svalka_domain','СВАЛКА','синхронизация дел и напоминаний','svalka_install'))
+# Fields a component owns: removed together when it is left out at the check step.
+OWNED={'hy2_domain':('hy2_domain','hy2_port'),'awg_domain':('awg_domain','awg_port'),'svalka_domain':('svalka_domain',)}
+
+
+def domain_rule(options,field):
+    """The same domain rules as the questions: Hysteria and СВАЛКА need names of their own."""
+    def valid(value):
+        value=domain_name(value)
+        if field=='hy2_domain' and value in (options['domain'],options.get('svalka_domain')):
+            raise ValueError('Для Hysteria нужен свой поддомен, например hy2.example.com.')
+        if field=='svalka_domain' and value in (options['domain'],options.get('hy2_domain'),options.get('awg_domain')):
+            raise ValueError('Для СВАЛКИ нужен свой поддомен, например sync.example.com.')
+        return value
+    return valid
+
+
+def wrapped(text,indent='      '):
+    import textwrap
+    return '\n'.join(textwrap.wrap(text,width=78,initial_indent=indent,subsequent_indent=indent))
+
+
+def verify_domains(options,fields,step):
+    """The check step: every domain must point to this server. A failure explains itself and offers to
+    check again, fix the domain or leave that component out, instead of ending the installer."""
+    names={'domain':'панели и прокси'}|{field:name for field,name,hint,module in COMPONENTS}
+    heading(step,'Проверка')
+    while True:
+        present=[field for field in fields if options.get(field)]
+        if not present:return
+        width=max(len(options[field]) for field in present)
+        failed=[]
+        for field in present:
+            try:
+                check_dns(options[field],options['ip'])
+                print('  '+green('✓')+' '+options[field].ljust(width)+'  '+dim('указывает на этот сервер'))
+            except RuntimeError as error:
+                failed.append(field)
+                print('  '+red('✗')+' '+options[field].ljust(width)+'  '+red('пока не готов'))
+                print(wrapped(str(error)[:1].upper()+str(error)[1:]))
+        if not failed:return
+        optional=[field for field in failed if field!='domain']
+        items=[('1','проверить снова'),('2','исправить домен')]
+        if optional and len(optional)==len(failed):
+            items.append(('3','ставить без '+', '.join(names[field] for field in optional)))
+        items.append(('0','выйти'))
+        print('\n  '+'   '.join(bold(key)+' — '+label for key,label in items))
+        choice=menu('Выбор',tuple(key for key,label in items),'1')
+        if choice=='0':raise Cancelled()
+        if choice=='2':
+            for field in failed:
+                options[field]=ask('  Домен для '+names[field]+' (сейчас '+options[field]+')',options[field],domain_rule(options,field))
+        elif choice=='3':
+            for field in optional:
+                for key in OWNED[field]:options.pop(key,None)
+                print('  '+yellow(names[field]+' не будет установлена.')+' Добавить позже: relay-panel menu → «Добавить».')
+        else:flush_dns_cache()
+        print()
+
+
 def new_options():
-    print('\n'+bold('Шаг 1 из 2 · Адрес'))
-    domain=ask('  Домен для панели и прокси (например tg.example.com, без https://)',validate=domain_name)
+    heading('Шаг 1 из 3','Адрес')
+    domain=ask('  Домен панели и прокси (например tg.example.com, без https://)',validate=domain_name)
     detected=public_ipv4()
     def valid_ip(value):
         try:
             if ipaddress.IPv4Address(value).is_global:return value
         except ValueError:pass
         raise ValueError('Нужен публичный IPv4 этого сервера из кабинета хостинга, например 203.0.113.10.')
-    print('  Ниже IP этого сервера. Сверь его с кабинетом хостинга; если совпадает, нажми Enter.')
+    print(dim('  Ниже IP этого сервера. Сверь его с кабинетом хостинга; если совпадает, нажми Enter.'))
     address=ask('  IP этого сервера',detected or None,valid_ip)
+    email=ask('  Email для HTTPS-сертификата (необязательно)','',valid_email)
     # The stub page is the same for everyone; it can be edited later in /srv/relay-site/index.html.
     options=site_options('Свои люди','','pixel')
-    options.update(domain=domain,ip=address,phase='preparing')
-    def retype():
-        value=ask('  Домен для панели и прокси',validate=domain_name)
-        options['ip']=ask('  IP этого сервера',options['ip'],valid_ip)
-        return value
-    options['domain']=confirm_dns(options,domain,retype)
-    options['email']=ask('  Email для HTTPS-сертификата (необязательно)','',valid_email)
-    print('\n'+bold('Шаг 2 из 2 · Что поставить кроме Telegram'))
+    options.update(domain=domain,ip=address,email=email,phase='preparing')
+    heading('Шаг 2 из 3','Что поставить кроме Telegram')
     optional_protocols(options)
+    verify_domains(options,['domain']+[item[0] for item in COMPONENTS],'Шаг 3 из 3')
     return options
-
-
-COMPONENTS=(('hy2_domain','Hysteria 2','VPN для телефона и компьютера','hysteria_install'),
-            ('awg_domain','AmneziaWG 3.1','VPN, устойчивый к блокировкам','amnezia_install'),
-            ('svalka_domain','СВАЛКА','синхронизация дел и напоминаний: телефон ↔ компьютер','svalka_install'))
 
 
 def missing_components(options):
@@ -261,7 +315,7 @@ def missing_components(options):
 
 
 def optional_protocols(options):
-    """Pick the components to add from a numbered list, then ask only their details. Returns the added names."""
+    """Pick the components to add from a numbered list, then ask only their details. Returns the added fields."""
     missing=missing_components(options)
     if not missing:return []
     for number,(field,name,hint,module) in enumerate(missing,1):print('  '+bold(str(number))+'  '+name.ljust(15)+dim(hint))
@@ -274,10 +328,8 @@ def optional_protocols(options):
     added=[]
     for number in picked:
         field,name,hint,module=missing[number-1]
-        try:__import__(module).ask_options(sys.modules[__name__],options)
-        except Skipped:
-            print('  '+yellow(name+' не будет установлена.')+' Добавить позже: relay-panel menu → «Добавить».');continue
-        added.append(name)
+        __import__(module).ask_options(sys.modules[__name__],options)
+        added.append(field)
     return added
 
 
@@ -561,7 +613,7 @@ class Steps:
     def __init__(self,names):self.names=list(names);self.index=0;self.started=None
     def next(self):
         self.done();self.index+=1;self.started=time.monotonic()
-        print('\n'+bold('['+str(self.index)+'/'+str(len(self.names))+'] '+self.names[self.index-1]+'…'),flush=True)
+        print('\n'+accent('['+str(self.index)+'/'+str(len(self.names))+']')+' '+bold(self.names[self.index-1]+'…'),flush=True)
     def done(self):
         if self.started is None:return
         seconds=int(time.monotonic()-self.started);self.started=None
@@ -584,7 +636,7 @@ def summary(options,existing=None):
     if options.get('svalka_domain'):rows.append(('СВАЛКА',options['svalka_domain'],'svalka_domain'))
     for label,value,field in rows:
         added=existing is not None and field and not existing.get(field)
-        print('  '+label.ljust(14)+value+(yellow('   ← добавится') if added else ''))
+        print('  '+dim(label.ljust(14))+value+(yellow('   ← добавится') if added else ''))
     udp=[str(options[key]) for key in ('hy2_port','awg_port') if options.get(key)]
     print('\n  У хостера должны быть открыты входящие: TCP 80, 443'+(' · UDP '+', '.join(udp) if udp else ''))
 
@@ -687,7 +739,7 @@ def main():
         lock=guards.enter_context(open_install_lock())
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise RuntimeError('Установщик уже запущен в другом окне. Дождись, пока он закончит.') from None
-        print('\n'+bold(BRAND)+dim(' · установщик · '+version_text(VERSION,args.revision_date))+'\n')
+        print('\n'+bold('AutoTURN')+accent(' relay')+dim(' · установщик · '+version_text(VERSION,args.revision_date))+'\n')
         mode='install'
         if existing:
             if args.update:
@@ -710,8 +762,10 @@ def main():
             options=dict(existing)
             if choice=='4':
                 mode='add'
-                print('\nЧто добавить\n')
-                if not optional_protocols(options):print('Ничего не добавлено.');return
+                heading('Шаг 1 из 2','Что добавить')
+                added=optional_protocols(options)
+                if added:verify_domains(options,added,'Шаг 2 из 2')
+                if not any(options.get(field) for field in added):print('Ничего не добавлено.');return
             else:mode='update'
         else:
             if not fresh_menu(guards,args):return

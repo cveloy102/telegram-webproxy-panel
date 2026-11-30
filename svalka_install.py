@@ -31,7 +31,7 @@ def suggested_domain(domain):
 def ask_options(setup,options):
     """Details of an addition the person already chose; the choice itself is the installer's component list."""
     if options.get('svalka_domain'):return
-    print('\n  СВАЛКА')
+    print('\n  '+setup.bold('СВАЛКА'))
     taken={options.get('domain'),options.get('hy2_domain'),options.get('awg_domain')}
     def host(value):
         value=setup.domain_name(value)
@@ -39,7 +39,6 @@ def ask_options(setup,options):
         return value
     prompt='  Домен сервера СВАЛКИ (без https://)'
     domain=setup.ask(prompt,suggested_domain(options['domain']),host)
-    domain=setup.confirm_dns(options,domain,retype=lambda:setup.ask(prompt,validate=host),skip='ставить без СВАЛКИ')
     options.update(svalka_domain=domain)
 
 

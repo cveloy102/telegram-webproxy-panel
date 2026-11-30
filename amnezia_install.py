@@ -32,10 +32,9 @@ def extract_tools(setup,archive,work):
 def ask_options(setup,options):
     """Details of an addition the person already chose; the choice itself is the installer's component list."""
     if options.get('awg_domain'):return
-    print('\n  AmneziaWG 3.1')
+    print('\n  '+setup.bold('AmneziaWG 3.1'))
     prompt='  Домен AmneziaWG (без https://)'
     host=setup.ask(prompt,setup.suggested_domain('awg',options['domain']),setup.domain_name)
-    host=setup.confirm_dns(options,host,retype=lambda:setup.ask(prompt,validate=setup.domain_name),skip='ставить без AmneziaWG')
     def port(value):
         if not value.isascii() or not value.isdecimal() or not 1024<=int(value)<=65535:raise ValueError('Введи номер UDP-порта от 1024 до 65535 или нажми Enter для 51820.')
         value=int(value)

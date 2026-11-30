@@ -10,7 +10,7 @@ SHA256='907ba8c9693edb104b20582681fb7dc15639d5b64a9cbb616a7b539190a86691'
 def ask_options(setup,options):
     """Details of an addition the person already chose; the choice itself is the installer's component list."""
     if options.get('hy2_domain'):return
-    print('\n  Hysteria 2')
+    print('\n  '+setup.bold('Hysteria 2'))
     def host(value):
         value=setup.domain_name(value)
         if value in (options['domain'],options.get('svalka_domain')):
@@ -18,7 +18,6 @@ def ask_options(setup,options):
         return value
     prompt='  Домен Hysteria (без https://)'
     domain=setup.ask(prompt,setup.suggested_domain('hy2',options['domain']),host)
-    domain=setup.confirm_dns(options,domain,retype=lambda:setup.ask(prompt,validate=host),skip='ставить без Hysteria')
     def port(value):
         if not value.isascii() or not value.isdecimal() or not 1024<=int(value)<=65535:
             raise ValueError('Введи номер UDP-порта от 1024 до 65535 или нажми Enter для 24443.')
