@@ -629,10 +629,14 @@ def print_versions(existing,args,note=''):
     print('Доступно:    '+version_text(VERSION,args.revision_date)+note)
 
 
+def version_note(state):
+    return {'same':green(' · это последняя версия'),'newer':yellow(' · есть обновление')}.get(state,'')
+
+
 def existing_menu(existing,args):
     state=update_state(existing,args)
     phase=existing.get('phase')
-    print_versions(existing,args,{'same':green(' · это последняя версия'),'newer':yellow(' · есть обновление')}.get(state,''))
+    print_versions(existing,args,version_note(state))
     if phase=='https-pending':print(yellow('Установка почти закончена: осталось, чтобы заработал HTTPS. Выбери «Проверить».'))
     elif phase!='complete':print(yellow('Прошлая установка не закончилась. Выбери «Продолжить установку».'))
     print()
@@ -684,7 +688,7 @@ def main():
         mode='install'
         if existing:
             if args.update:
-                print_versions(existing,args)
+                print_versions(existing,args,version_note(update_state(existing,args)))
                 if update_state(existing,args)=='same' and existing.get('phase')=='complete':
                     print('\n'+green('Уже установлена последняя версия, обновлять нечего.')+' Переустановить её: relay-panel menu → 1.');return
                 choice='1'
