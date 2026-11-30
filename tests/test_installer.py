@@ -84,7 +84,7 @@ import recovery_wizard
 with tempfile.TemporaryDirectory() as folder:
     root=Path(folder)
     installer.STATE=root/'install.json'
-    installer.preflight=lambda existing:None
+    installer.preflight=lambda existing,clean=True:None
     installer.public_ipv4=lambda:'45.67.202.147'
     installer.check_dns=lambda *args:None
     installer.open_install_lock=lambda:open(root/'install.lock','a')
