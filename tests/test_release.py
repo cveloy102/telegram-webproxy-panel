@@ -82,6 +82,16 @@ class EntryMenus(unittest.TestCase):
         self.backup.assert_called_once_with()
         self.packages.assert_not_called();self.optional.assert_not_called();self.install.assert_not_called()
 
+    def test_busy_server_can_still_become_a_cascade_exit(self):
+        def busy(existing,clean=True):
+            if clean:raise RuntimeError('Порт 80 уже занят.')
+        with patch.object(setup,'preflight',side_effect=busy),patch('cascade_install.install_exit') as exit_node:
+            with patch('builtins.input',side_effect=['9','1']):setup.main()
+            exit_node.assert_called_once()
+            with patch.object(setup,'new_options') as dialogue,patch('builtins.input',side_effect=['1']),self.assertRaisesRegex(RuntimeError,'Порт 80'):setup.main()
+            dialogue.assert_not_called()
+        self.packages.assert_not_called()
+
     def test_fresh_recovery_dispatches_without_installation(self):
         with patch('builtins.input',return_value='2'):setup.main()
         self.wizard.assert_called_once();self.packages.assert_not_called()

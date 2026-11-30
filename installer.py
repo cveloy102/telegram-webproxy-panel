@@ -369,7 +369,8 @@ def check_tcp_port(port):
             if error.errno in (97,99):continue
             raise RuntimeError(f'Порт {port} уже занят. Нужен чистый VPS; чужие службы не будут остановлены.') from None
 
-def preflight(existing):
+def preflight(existing,clean=True):
+    """System requirements; with clean=True a fresh server must also have no foreign configuration or busy ports."""
     if os.name!='posix' or os.geteuid()!=0:raise RuntimeError('Запусти в консоли VPS под root: сначала sudo -i, затем команду установки.')
     release=dict(line.split('=',1) for line in P('/etc/os-release').read_text().splitlines() if '=' in line)
     if release.get('ID','').strip('"')!='ubuntu' or release.get('VERSION_ID','').strip('"')!='24.04':raise RuntimeError('Эта версия поддерживает только Ubuntu 24.04 LTS. Нужен отдельный чистый VPS.')
@@ -378,7 +379,7 @@ def preflight(existing):
     if shutil.disk_usage('/').free<2*1024**3:raise RuntimeError('Для сборки нужно хотя бы 2 ГБ свободного места.')
     total=int(re.search(r'MemTotal:\s+(\d+)',P('/proc/meminfo').read_text()).group(1))
     if total<900000:raise RuntimeError('Нужно минимум 1 ГБ RAM; рекомендуется 2 ГБ.')
-    if not existing:
+    if not existing and clean:
         if P('/etc/relay-cascade/exit.json').exists():raise RuntimeError('Этот VPS уже настроен как выходной узел. Основная панель ставится на другой сервер.')
         for path in ('/etc/caddy/Caddyfile','/etc/tproxy-server','/etc/mtproxy','/opt/MTProxy','/var/lib/relay-panel'):
             if P(path).exists():raise RuntimeError('Найдена существующая конфигурация '+path+'. Установщик предназначен для чистого VPS и не будет её перезаписывать.')
@@ -674,7 +675,9 @@ def main():
     if args.recover or pending():
         run_wizard(args.source.resolve(),args.revision,setup=sys.modules[__name__]);return
     if args.update and not existing:raise RuntimeError('На этом сервере панель ещё не установлена. Для установки запусти команду из README.')
-    preflight(existing)
+    # A busy server may still become a cascade exit or a recovery target: the clean-server
+    # check belongs to the panel installation itself, after the person chose it.
+    preflight(existing,clean=False)
     sys.path.insert(0,str(P(__file__).parent/'panel'))
     from migration_state import blocked, mutation
     if blocked():raise RuntimeError('Сервер остановлен для переезда, поэтому обновление не запустится. Вернуть его в работу: relay-panel migration resume. Состояние: relay-panel migration status.')
@@ -712,6 +715,7 @@ def main():
             else:mode='update'
         else:
             if not fresh_menu(guards,args):return
+            preflight(None)
             options=new_options()
         print('\n'+bold({'install':'Всё готово к установке','update':'Всё готово к обновлению','add':'Всё готово к добавлению'}[mode])+'\n')
         summary(options,existing)
