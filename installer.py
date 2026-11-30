@@ -592,7 +592,7 @@ def summary(options,existing=None):
 def fresh_menu(guards,args):
     """Returns True to install; False when the person left or another mode already ran."""
     while True:
-        print(bold('Сервер чистый. Что делаем?')+'\n')
+        print(bold('Панель на этом сервере не установлена. Что делаем?')+'\n')
         choice=choose([('1','Установить панель на этот сервер'),
                        ('2','Перенести сюда панель со старого сервера','нужны архив .tar.gz.age с Google Диска и файл relay-recovery-key.txt'),
                        ('9','Особые режимы','выходной узел каскада, туннель до установки'),
