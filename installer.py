@@ -121,7 +121,7 @@ def ask(prompt,default=None,validate=None):
             continue
         if not value and default is not None:value=default
         try:return validate(value) if validate else value
-        except ValueError as error:print('  '+str(error))
+        except ValueError as error:print('  '+red(str(error)))
 
 
 def yes_no(value):
@@ -138,11 +138,30 @@ def menu(prompt,choices,default=None):
     return ask(prompt,default,valid)
 
 
+def painted(stream=None):
+    stream=stream or sys.stdout
+    try:tty=stream.isatty()
+    except (AttributeError,ValueError):tty=False
+    return tty and 'NO_COLOR' not in os.environ and os.environ.get('TERM')!='dumb'
+
+
+def paint(code,text,stream=None):
+    # Colour only a live terminal: logs, pipes and NO_COLOR get plain text.
+    return '\033['+code+'m'+text+'\033[0m' if painted(stream) else text
+
+
+def green(text):return paint('32',text)
+def red(text,stream=None):return paint('31',text,stream)
+def yellow(text):return paint('33',text)
+def bold(text):return paint('1',text)
+def dim(text):return paint('90',text)
+
+
 def choose(items,default=None,prompt='Выбор'):
     """A numbered menu, one item per line. items: (key, label) or (key, label, hint shown under it)."""
     for item in items:
-        print('  '+item[0]+'  '+item[1])
-        if len(item)>2 and item[2]:print('     '+item[2])
+        print('  '+bold(item[0])+'  '+item[1])
+        if len(item)>2 and item[2]:print('     '+dim(item[2]))
     return menu(prompt,tuple(item[0] for item in items),default)
 
 
@@ -152,6 +171,10 @@ class Cancelled(Exception):
 
 class Skipped(Exception):
     """An optional component was left out during the dialogue."""
+
+
+BACKUP_NOTE='''Она лежит на этом же сервере без шифрования и содержит все ключи. Нужна, чтобы откатить этот сервер к прежнему состоянию; перед каждым обновлением такая копия делается сама.
+Для переезда на другой сервер нужна зашифрованная копия .tar.gz.age: на Google Диске или здесь, в /var/lib/relay-backup/. Её делает панель («Резервные копии»), открывается она файлом relay-recovery-key.txt.'''
 
 
 MONTHS=('января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря')
@@ -181,11 +204,11 @@ def flush_dns_cache():
 def confirm_dns(options,domain,retype=None,skip=None):
     """Check that the domain points to this server. A failure offers to retry, fix or skip instead of exiting."""
     while True:
-        print('  Проверяю, что '+domain+' указывает на этот сервер…')
+        print(dim('  Проверяю, что '+domain+' указывает на этот сервер…'))
         try:
             check_dns(domain,options['ip'])
-            print('  ✓ '+domain);return domain
-        except RuntimeError as error:print('  ✗ '+domain+': '+str(error))
+            print('  '+green('✓ '+domain));return domain
+        except RuntimeError as error:print('  '+red('✗ '+domain)+': '+str(error))
         items=[('1','проверить снова')]
         if retype:items.append(('2','ввести другой домен'))
         if skip:items.append(('3',skip))
@@ -204,7 +227,7 @@ def valid_email(value):
 
 
 def new_options():
-    print('\nШаг 1 из 2 · Адрес')
+    print('\n'+bold('Шаг 1 из 2 · Адрес'))
     domain=ask('  Домен для панели и прокси (например tg.example.com, без https://)',validate=domain_name)
     detected=public_ipv4()
     def valid_ip(value):
@@ -223,7 +246,7 @@ def new_options():
         return value
     options['domain']=confirm_dns(options,domain,retype)
     options['email']=ask('  Email для HTTPS-сертификата (необязательно)','',valid_email)
-    print('\nШаг 2 из 2 · Что поставить кроме Telegram')
+    print('\n'+bold('Шаг 2 из 2 · Что поставить кроме Telegram'))
     optional_protocols(options)
     return options
 
@@ -241,7 +264,7 @@ def optional_protocols(options):
     """Pick the components to add from a numbered list, then ask only their details. Returns the added names."""
     missing=missing_components(options)
     if not missing:return []
-    for number,(field,name,hint,module) in enumerate(missing,1):print('  '+str(number)+'  '+name.ljust(15)+hint)
+    for number,(field,name,hint,module) in enumerate(missing,1):print('  '+bold(str(number))+'  '+name.ljust(15)+dim(hint))
     def valid(value):
         numbers=value.replace(',',' ').split()
         if not all(n.isascii() and n.isdecimal() and 1<=int(n)<=len(missing) for n in numbers):
@@ -253,7 +276,7 @@ def optional_protocols(options):
         field,name,hint,module=missing[number-1]
         try:__import__(module).ask_options(sys.modules[__name__],options)
         except Skipped:
-            print('  '+name+' не будет установлена. Добавить позже: relay-panel menu → «Добавить».');continue
+            print('  '+yellow(name+' не будет установлена.')+' Добавить позже: relay-panel menu → «Добавить».');continue
         added.append(name)
     return added
 
@@ -537,11 +560,11 @@ class Steps:
     def __init__(self,names):self.names=list(names);self.index=0;self.started=None
     def next(self):
         self.done();self.index+=1;self.started=time.monotonic()
-        print('\n['+str(self.index)+'/'+str(len(self.names))+'] '+self.names[self.index-1]+'…',flush=True)
+        print('\n'+bold('['+str(self.index)+'/'+str(len(self.names))+'] '+self.names[self.index-1]+'…'),flush=True)
     def done(self):
         if self.started is None:return
         seconds=int(time.monotonic()-self.started);self.started=None
-        print('  ✓ готово за '+(str(seconds//60)+' мин '+str(seconds%60)+' с' if seconds>=60 else str(seconds)+' с'),flush=True)
+        print('  '+green('✓ готово')+' за '+(str(seconds//60)+' мин '+str(seconds%60)+' с' if seconds>=60 else str(seconds)+' с'),flush=True)
 
 
 def component_names(options):
@@ -560,7 +583,7 @@ def summary(options,existing=None):
     if options.get('svalka_domain'):rows.append(('СВАЛКА',options['svalka_domain'],'svalka_domain'))
     for label,value,field in rows:
         added=existing is not None and field and not existing.get(field)
-        print('  '+label.ljust(14)+value+('   ← добавится' if added else ''))
+        print('  '+label.ljust(14)+value+(yellow('   ← добавится') if added else ''))
     udp=[str(options[key]) for key in ('hy2_port','awg_port') if options.get(key)]
     print('\n  У хостера должны быть открыты входящие: TCP 80, 443'+(' · UDP '+', '.join(udp) if udp else ''))
 
@@ -568,7 +591,7 @@ def summary(options,existing=None):
 def fresh_menu(guards,args):
     """Returns True to install; False when the person left or another mode already ran."""
     while True:
-        print('Сервер чистый. Что делаем?\n')
+        print(bold('Сервер чистый. Что делаем?')+'\n')
         choice=choose([('1','Установить панель на этот сервер'),
                        ('2','Перенести сюда панель со старого сервера','нужны архив .tar.gz.age с Google Диска и файл relay-recovery-key.txt'),
                        ('9','Особые режимы','выходной узел каскада, туннель до установки'),
@@ -579,7 +602,7 @@ def fresh_menu(guards,args):
             guards.close()
             from recovery_wizard import run_wizard
             run_wizard(args.source.resolve(),args.revision,setup=sys.modules[__name__]);return False
-        print('\nОсобые режимы\n')
+        print('\n'+bold('Особые режимы')+'\n')
         special=choose([('1','Выходной узел каскада','зарубежный сервер без панели, через него выходит трафик основного сервера'),
                         ('2','Подготовить туннель до установки','если с этого сервера не открывается Telegram; потом обычная установка'),
                         ('0','Назад')],'0')
@@ -609,13 +632,13 @@ def print_versions(existing,args,note=''):
 def existing_menu(existing,args):
     state=update_state(existing,args)
     phase=existing.get('phase')
-    print_versions(existing,args,{'same':' · это последняя версия','newer':' · есть обновление'}.get(state,''))
-    if phase=='https-pending':print('Установка почти закончена: осталось, чтобы заработал HTTPS. Выбери «Проверить».')
-    elif phase!='complete':print('Прошлая установка не закончилась. Выбери «Продолжить установку».')
+    print_versions(existing,args,{'same':green(' · это последняя версия'),'newer':yellow(' · есть обновление')}.get(state,''))
+    if phase=='https-pending':print(yellow('Установка почти закончена: осталось, чтобы заработал HTTPS. Выбери «Проверить».'))
+    elif phase!='complete':print(yellow('Прошлая установка не закончилась. Выбери «Продолжить установку».'))
     print()
     first='Продолжить установку' if phase not in ('complete','https-pending') else 'Переустановить эту же версию' if state=='same' else 'Обновить'
     items=[('1',first,'ключи, пароль и статистика сохранятся'),('2','Проверить, что всё работает'),
-           ('3','Сделать копию для отката на этом сервере','без шифрования, лежит здесь же; для переезда нужна копия на Google Диске')]
+           ('3','Сделать копию для отката на этом сервере','без шифрования, для переезда не подходит')]
     missing=missing_components(existing)
     if missing:items.append(('4','Добавить: '+', '.join(item[1] for item in missing)))
     items.append(('0','Выйти'))
@@ -657,27 +680,26 @@ def main():
         lock=guards.enter_context(open_install_lock())
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise RuntimeError('Установщик уже запущен в другом окне. Дождись, пока он закончит.') from None
-        print('\n'+BRAND+' · установщик · '+version_text(VERSION,args.revision_date)+'\n')
+        print('\n'+bold(BRAND)+dim(' · установщик · '+version_text(VERSION,args.revision_date))+'\n')
         mode='install'
         if existing:
             if args.update:
                 print_versions(existing,args)
                 if update_state(existing,args)=='same' and existing.get('phase')=='complete':
-                    print('\nУже установлена последняя версия, обновлять нечего. Переустановить её: relay-panel menu → 1.');return
+                    print('\n'+green('Уже установлена последняя версия, обновлять нечего.')+' Переустановить её: relay-panel menu → 1.');return
                 choice='1'
             else:choice=existing_menu(existing,args)
             if choice=='0':return
             from manage import backup,show_access
             if choice=='3':
                 path=backup()
-                print('\nКопия сохранена: '+str(path))
-                print('Она лежит на этом же сервере без шифрования и содержит все ключи. Нужна, чтобы откатить сервер к этому состоянию.')
-                print('Перед каждым обновлением такая копия делается сама. Для переезда на другой сервер нужна зашифрованная копия на Google Диске: панель → «Резервные копии».')
+                print('\n'+green('✓ Копия для отката сохранена: ')+str(path))
+                print(BACKUP_NOTE)
                 return
             if choice=='2':
                 print('Проверяю службы и HTTPS…')
                 health(existing['domain']);existing['phase']='complete';json_write(STATE,existing,mode=0o600)
-                print('✓ Службы работают, панель открывается по HTTPS.\n');show_access();return
+                print(green('✓ Службы работают, панель открывается по HTTPS.')+'\n');show_access();return
             options=dict(existing)
             if choice=='4':
                 mode='add'
@@ -687,7 +709,7 @@ def main():
         else:
             if not fresh_menu(guards,args):return
             options=new_options()
-        print('\n'+{'install':'Всё готово к установке','update':'Всё готово к обновлению','add':'Всё готово к добавлению'}[mode]+'\n')
+        print('\n'+bold({'install':'Всё готово к установке','update':'Всё готово к обновлению','add':'Всё готово к добавлению'}[mode])+'\n')
         summary(options,existing)
         if existing:print('  Ключи, пароль, 2FA и статистика сохранятся. Перед обновлением делается копия; если что-то пойдёт не так, прежняя версия вернётся сама.')
         if mode=='add' and update_state(existing,args)=='newer':print('  Заодно панель обновится до версии '+version_text(VERSION,args.revision_date)+'.')
@@ -699,7 +721,7 @@ def main():
         if existing:names.append('Сохраняю копию для отката')
         names+=['Настраиваю '+joined(['панель']+component_names(options)),'Запускаю службы','Проверяю HTTPS-сертификат и сайт']
         steps=Steps(names)
-        print('Подробный журнал: '+str(LOG))
+        print(dim('Подробный журнал: '+str(LOG)))
         steps.next();packages();users()
         with tempfile.TemporaryDirectory(prefix='relay-panel-build-',dir='/var/tmp') as folder:
             steps.next();work=P(folder);candidate,mtproxy=build(args.source.resolve(),work)
@@ -725,10 +747,10 @@ def main():
                 # Before the rollback restarts Caddy: the restored Caddyfile defines these sites itself.
                 forget_preserved()
                 if snapshot:
-                    print('\nНе получилось. Возвращаю предыдущую версию…',flush=True)
+                    print('\n'+red('Не получилось.')+' Возвращаю предыдущую версию…',flush=True)
                     from manage import restore_internal
                     restore_internal(snapshot)
-                    print('Предыдущая версия восстановлена, всё работает как до обновления.')
+                    print(green('Предыдущая версия восстановлена, всё работает как до обновления.'))
                 else:
                     subprocess.run(['systemctl','stop',*SERVICES],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                 raise
@@ -742,11 +764,11 @@ def main():
             prune_releases();prune_backups()
         except OSError:pass
         from manage import show_access
-        print('\nГотово. '+('Панель установлена.' if mode=='install' else 'Обновление установлено.')+'\n');show_access()
+        print('\n'+green('Готово. '+('Панель установлена.' if mode=='install' else 'Обновление установлено.'))+'\n');show_access()
 
 if __name__=='__main__':
     try:main()
     except Cancelled:print('\nОтменено. На сервере ничего не изменено.')
     except (RuntimeError,OSError,ValueError) as error:
-        print('\nОшибка: '+str(error),file=sys.stderr);sys.exit(1)
+        print('\n'+red('Ошибка:',sys.stderr)+' '+str(error),file=sys.stderr);sys.exit(1)
     except KeyboardInterrupt:print('\nПрервано. Повтори ту же команду установки: сохранённые ключи и прогресс восстановления останутся на VPS.',file=sys.stderr);sys.exit(130)

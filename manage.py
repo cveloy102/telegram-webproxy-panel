@@ -66,14 +66,17 @@ def installer(arguments):
     ref=os.environ.get('RELAY_PANEL_REF','main')
     if not re.fullmatch(r'[A-Za-z0-9._/-]+',ref):raise RuntimeError('Некорректная версия установщика в RELAY_PANEL_REF.')
     url='https://raw.githubusercontent.com/'+REPOSITORY+'/'+ref+'/install.sh'
-    print('Скачиваю свежий установщик…',flush=True)
     with tempfile.TemporaryDirectory(prefix='relay-panel-update-') as temp:
         script=P(temp)/'install.sh'
         request=urllib.request.Request(url,headers={'User-Agent':'RelayPanel'})
         try:
             with urllib.request.urlopen(request,timeout=60) as response:script.write_bytes(response.read(1024*1024))
         except OSError as error:raise RuntimeError('Не удалось скачать установщик с GitHub. Проверь интернет на сервере. '+str(error)) from None
-        return subprocess.run(['bash',str(script),*arguments]).returncode
+        process=subprocess.Popen(['bash',str(script),*arguments])
+        while True:
+            # Ctrl+C reaches the installer too: it says what happened and exits on its own.
+            try:return process.wait()
+            except KeyboardInterrupt:continue
 
 
 def installed_units(names):
@@ -286,9 +289,9 @@ def main():
         print('AutoTURN relay '+state.get('version','· установка не завершена')+'\nhttps://'+state['domain']+'/control/')
         subprocess.run(['systemctl','--no-pager','--full','status',*installed_units(NAMES+['caddy'])],check=False)
     elif command=='backup':
-        print('Копия сохранена: '+str(backup()))
-        print('Она лежит на этом же сервере без шифрования и содержит все ключи: храни как пароль. Нужна для отката на этом сервере.')
-        print('Для переезда на другой сервер нужна зашифрованная копия на Google Диске: панель → «Резервные копии».')
+        from installer import BACKUP_NOTE
+        print('Копия для отката сохранена: '+str(backup()))
+        print(BACKUP_NOTE)
     elif command=='restore':
         from restore import main as restore
         restore(sys.argv[2:])
@@ -305,3 +308,4 @@ def main():
 if __name__=='__main__':
     try:main()
     except (RuntimeError,OSError,ValueError) as error:print('Ошибка: '+str(error),file=sys.stderr);sys.exit(1)
+    except KeyboardInterrupt:print('\nПрервано.',file=sys.stderr);sys.exit(130)

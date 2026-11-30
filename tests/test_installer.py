@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory() as folder:
     print('CANCELLED_NO_CHANGES')
 '''
         with Terminal(code,raw=True) as terminal:
-            terminal.expect('0  Выйти');terminal.expect('Выбор [Enter — 1]: ');terminal.send('\n')
+            terminal.expect('Выйти');terminal.expect('Выбор [Enter — 1]: ');terminal.send('\n')
             terminal.expect('без https://): ');terminal.send('tg.hl100.ru\n')
             terminal.expect('IP этого сервера [Enter — 45.67.202.147]: ');terminal.send('\n')
             terminal.expect('✓ tg.hl100.ru')
@@ -247,6 +247,16 @@ with tempfile.TemporaryDirectory() as folder:
         text=output.getvalue()
         self.assertIn('https://tg.example.com/control/',text);self.assertIn('TCP 80, 443 · UDP 24443, 51820',text)
         self.assertEqual(text.count('← добавится'),1);self.assertIn('awg.example.com, UDP-порт 51820   ← добавится',text)
+
+    def test_colour_only_on_a_live_terminal(self):
+        import installer
+        class Tty(io.StringIO):
+            def isatty(self):return True
+        with patch.dict(os.environ,{'TERM':'xterm'},clear=False):
+            os.environ.pop('NO_COLOR',None)
+            with patch.object(sys,'stdout',Tty()):self.assertEqual(installer.green('ok'),'[32mok[0m')
+            with patch.object(sys,'stdout',io.StringIO()):self.assertEqual(installer.green('ok'),'ok')
+            with patch.dict(os.environ,{'NO_COLOR':'1'}),patch.object(sys,'stdout',Tty()):self.assertEqual(installer.green('ok'),'ok')
 
     def test_relay_panel_help_works_without_root(self):
         import manage
