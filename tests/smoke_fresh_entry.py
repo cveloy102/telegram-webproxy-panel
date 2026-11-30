@@ -37,10 +37,12 @@ def local_hysteria(context,options,standby=False):
     hy_activate(context,options,standby=standby)
 
 
-answers=['1','relay.example.com','','','','','']
-answers+=['да','hy2.example.com','24443'] if want_hy else ['нет']
-answers+=['да','vpn.example.com','51820'] if want_awg else ['нет']
-answers+=['да','sync.example.com'] if want_svalka else ['нет']
+# Menu, domain, IP, email, then the component numbers (1 Hysteria, 2 AmneziaWG, 3 СВАЛКА) and their details.
+answers=['1','relay.example.com','','']
+answers+=[' '.join(number for number,wanted in (('1',want_hy),('2',want_awg),('3',want_svalka)) if wanted)]
+answers+=['hy2.example.com','24443'] if want_hy else []
+answers+=['vpn.example.com','51820'] if want_awg else []
+answers+=['sync.example.com'] if want_svalka else []
 answers+=['да']
 with patch.object(sys,'argv',['installer.py','--source',str(ROOT),'--revision','fresh-'+mode]),\
      patch.object(setup,'public_ipv4',return_value='1.1.1.1'),patch.object(setup,'check_dns'),\
@@ -82,7 +84,7 @@ if want_svalka:
 for service,expected in (('hysteria-server',want_hy),('relay-hy2',want_hy),('amneziawg-server',want_awg),('relay-awg',want_awg),('svalka-sync',want_svalka)):
     assert (subprocess.run(['systemctl','is-active','--quiet',service]).returncode==0)==expected,service
 # Exercise existing-installation check, backup, invalid entry and exit through main.
-for answer in (['1'],['2'],['invalid','0']):
+for answer in (['2'],['3'],['invalid','0']):
     with patch.object(sys,'argv',['installer.py','--source',str(ROOT)]),patch('builtins.input',side_effect=answer),\
          patch.object(setup,'health',lambda domain,public=True:health(domain,public=False)),patch('manage.show_access'):
         setup.main()

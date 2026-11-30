@@ -30,13 +30,15 @@ class Installer(unittest.TestCase):
         return options
 
     def test_declined_by_default(self):
-        options=self.ask([''],{'domain':'tg.example.com','ip':'1.1.1.1'})
+        options={'domain':'tg.example.com','ip':'1.1.1.1'}
+        with patch('builtins.input',side_effect=['']),contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(setup.optional_protocols(options),[])
         self.assertNotIn('svalka_domain',options)
 
     def test_accepts_suggested_and_rejects_taken_domain(self):
-        options=self.ask(['да',''],{'domain':'tg.example.com','ip':'1.1.1.1'})
+        options=self.ask([''],{'domain':'tg.example.com','ip':'1.1.1.1'})
         self.assertEqual(options['svalka_domain'],'sync.example.com')
-        options=self.ask(['да','vpn.example.com','sync.example.com'],{'domain':'tg.example.com','hy2_domain':'vpn.example.com','ip':'1.1.1.1'})
+        options=self.ask(['vpn.example.com','sync.example.com'],{'domain':'tg.example.com','hy2_domain':'vpn.example.com','ip':'1.1.1.1'})
         self.assertEqual(options['svalka_domain'],'sync.example.com')
 
     def test_existing_choice_is_kept_without_questions(self):

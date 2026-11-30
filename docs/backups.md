@@ -45,7 +45,7 @@ rclone authorize drive
 
 ### Мастер восстановления на новом VPS
 
-На **новом чистом Ubuntu 24.04 amd64 VPS** запусти обычную команду установки из README и выбери **2 — восстановить из резервной копии**. Можно сразу открыть мастер:
+На **новом чистом Ubuntu 24.04 amd64 VPS** запусти обычную команду установки из README и выбери **2 — Перенести сюда панель со старого сервера**. Можно сразу открыть мастер:
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/cveloy102/telegram-webproxy-panel/main/install.sh) --recover

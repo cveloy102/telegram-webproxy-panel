@@ -201,13 +201,16 @@ def prepare(source,revision,data,setup,root=ROOT):
     (migration_root/'blocked').touch(mode=0o640)
     setup.json_write(migration_root/'state.json',{'phase':'standby','error':'','step':'Мастер восстанавливает данные','previous':{}},mode=0o640)
     print('\nСейчас устанавливаю компоненты. DNS пока менять не нужно — мастер отдельно покажет записи после восстановления данных.')
-    setup.packages();setup.users()
+    steps=setup.Steps(['Устанавливаю системные пакеты','Собираю Telegram-прокси и проверяю его тестами','Настраиваю панель и компоненты в режиме ожидания'])
+    print('Подробный журнал: '+str(setup.LOG))
+    steps.next();setup.packages();setup.users()
     setup.directory(migration_root,'root','relayadmin',0o750)
     setup.json_write(migration_root/'state.json',{'phase':'standby','error':'','step':'Мастер восстанавливает данные','previous':{}},mode=0o640,group='relayadmin')
     with tempfile.TemporaryDirectory(prefix='relay-recovery-build-',dir='/var/tmp') as temp:
-        work=Path(temp);candidate,mtproxy=setup.build(source,work)
-        setup.install_files(source,options,work,candidate,mtproxy)
+        steps.next();work=Path(temp);candidate,mtproxy=setup.build(source,work)
+        steps.next();setup.install_files(source,options,work,candidate,mtproxy)
         setup.activate(standby=True)
+    steps.done()
     options.update(version=setup.VERSION,revision=revision,phase='recovery')
     setup.json_write(setup.STATE,options,mode=0o600)
     data['installed']=True;save(data,root)
@@ -218,7 +221,7 @@ def enable_services(data,setup,root=ROOT):
     if state['phase']!='running' or state['busy']:
         print('\nПеред включением останови старую панель через «Перенос», либо выключи старый VPS у хостера.')
         print('Недоступность старого сайта сама по себе не доказывает, что он выключен.')
-        if setup.ask('Старый сервер выключен или его Telegram/Hysteria/AmneziaWG остановлены? да / нет','нет').lower() not in ('да','yes','y'):
+        if setup.ask('Старый сервер выключен или его Telegram/Hysteria/AmneziaWG остановлены? да / нет','нет',setup.yes_no)!='да':
             print('Оставляю новый VPS в режиме ожидания. Повтори команду установки, когда будешь готов.');return False
         # Recheck after human confirmation: DNS may have changed while waiting.
         for domain in domains(data):
@@ -289,7 +292,7 @@ def run_wizard(source,revision,*,setup=None,root=ROOT):
             if options.get('hy2_domain'):print('Hysteria: '+options['hy2_domain']+' / UDP '+str(options['hy2_port'])+' — профилей: '+str(counts['hysteria']))
             if options.get('awg_domain'):print('AmneziaWG: '+options['awg_domain']+' / UDP '+str(options['awg_port'])+' — профилей: '+str(counts['amnezia']))
             print('Вернутся прежние пароль и 2FA владельца. Клиентские подключения останутся выключены до отдельного подтверждения.')
-            if setup.ask('Восстановить эту копию на этом новом VPS? да / нет','нет').lower() not in ('да','yes','y'):return
+            if setup.ask('Восстановить эту копию на этом новом VPS? да / нет','нет',setup.yes_no)!='да':return
             root=Path(root);root.mkdir(parents=True,exist_ok=True);root.chmod(0o700)
             staged=root/'archive.pending';shutil.copyfile(archive,staged);staged.chmod(0o600);staged.replace(root/'archive.tar.gz.age')
             if digest(root/'archive.tar.gz.age')!=original_digest:raise RuntimeError('Архив изменился во время проверки. Повтори восстановление.')
