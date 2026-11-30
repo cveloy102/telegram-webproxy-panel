@@ -76,8 +76,9 @@ def options_from_manifest(manifest,address):
 
 
 def check_domain(data,domain):
-    # The СВАЛКА server has no front page; its health endpoint proves TLS and the proxy.
-    if domain==data['options'].get('svalka_domain'):return check_https(domain,path='/api/health')
+    # The СВАЛКА server has no front page. Until services are enabled the migration gate keeps it
+    # stopped, so Caddy answers 502 for it: a valid certificate and that answer prove TLS and the proxy.
+    if domain==data['options'].get('svalka_domain'):return check_https(domain,path='/api/health',accept=(502,))
     return check_https(domain,panel=domain==data['options']['domain'])
 
 
@@ -118,7 +119,7 @@ def wait_check(label,check,interval=10,sleep=time.sleep):
             sleep(interval)
 
 
-def check_https(domain,panel=False,path=None):
+def check_https(domain,panel=False,path=None,accept=()):
     # Normal CA and hostname validation, with no insecure fallback.
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self,req,fp,code,msg,headers,newurl):return None
@@ -130,6 +131,7 @@ def check_https(domain,panel=False,path=None):
             if response.status!=200:raise RuntimeError('HTTPS пока не готов. Проверь входящие TCP 80/443 у хостера.')
     except urllib.error.HTTPError as error:
         if not panel and error.code in (301,302,303,307,308):return
+        if error.code in accept:return
         raise RuntimeError('HTTPS ответил кодом '+str(error.code)+'. Дождись готовности сайта и повтори проверку.') from None
     except OSError as error:
         raise RuntimeError('HTTPS или сертификат пока не готовы. Проверь DNS и входящие TCP 80/443 у хостера. '+str(error)) from None
