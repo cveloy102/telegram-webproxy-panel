@@ -128,6 +128,15 @@ class Controller:
                 columns='id,name,grp,private,public,psk,address,enabled,expires,quota,enforce'
                 if 'routing' in {r[1] for r in c.execute('PRAGMA table_info(users)')}:columns+=',routing'
                 parts.append(repr(c.execute('SELECT '+columns+' FROM users ORDER BY id').fetchall()).encode())
+        qwdtt=self.paths.get('qwdtt')
+        if qwdtt and (qwdtt/'settings.json').is_file():
+            parts.append((qwdtt/'settings.json').read_bytes())
+            # Profiles and device keys, without the traffic counters qWDTT rewrites all the time.
+            try:
+                database=json.loads((qwdtt/'wdtt/passwords.json').read_text())
+                strip=lambda rows:{k:{f:v for f,v in row.items() if f not in ('down_bytes','up_bytes')} if isinstance(row,dict) else row for k,row in (rows or {}).items()}
+                parts.append(json.dumps([strip(database.get('passwords')),strip(database.get('devices'))],sort_keys=True).encode())
+            except (OSError,ValueError,AttributeError):pass
         for path in (self.paths['users'],self.paths['owner']/'auth.json',self.paths['hy2config']):
             if path.exists():parts.append(path.read_bytes())
         if self.paths.get('caddy') and self.paths['caddy'].exists():

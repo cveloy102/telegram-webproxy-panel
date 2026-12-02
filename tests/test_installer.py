@@ -137,7 +137,7 @@ with tempfile.TemporaryDirectory() as folder:
             port_prompt='UDP-порт Hysteria (число от 1024 до 65535) [Enter — 24443]: '
             terminal.expect(email_prompt)
             terminal.send('bad-email\n');terminal.expect('Нужен email');terminal.expect(email_prompt);terminal.send(' hl100@yandex.ru \n')
-            terminal.expect('СВАЛКА');terminal.expect(pick_prompt);terminal.send('4\n')
+            terminal.expect('СВАЛКА');terminal.expect(pick_prompt);terminal.send('5\n')
             terminal.expect('Введи номера');terminal.expect(pick_prompt);terminal.send('1\n')
             terminal.expect(hy2_prompt);terminal.send('tg.hl100.ru\n')
             terminal.expect('свой поддомен');terminal.expect(hy2_prompt);terminal.send('\n')

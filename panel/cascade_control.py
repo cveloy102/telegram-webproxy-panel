@@ -119,7 +119,7 @@ class Controller:
                     self.health_error = message
 
     def stop_clients(self):
-        names = [name for name in ('mtproxy', 'hysteria-server', 'amneziawg-server', 'relay-awg')
+        names = [name for name in ('mtproxy', 'hysteria-server', 'amneziawg-server', 'relay-awg', 'qwdtt-server')
                  if subprocess.run(['systemctl', 'is-active', '--quiet', name], capture_output=True).returncode == 0]
         if names: run('systemctl', 'stop', *names)
         return names

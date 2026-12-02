@@ -176,6 +176,40 @@ class PanelTests(unittest.TestCase):
             self.assertEqual(self.client.get('/control/api/awg/state',base_url=url).status_code,503)
         with self.client.get('/control/static/amnezia.js',base_url=url) as asset:self.assertEqual(asset.status_code,200)
 
+    def test_qwdtt_auth_csrf_navigation_and_export(self):
+        from unittest.mock import patch
+        import qwdtt_routes
+        url='https://proxy.example.com'
+        self.assertEqual(self.client.get('/control/api/qwdtt/state',base_url=url).status_code,401)
+        self.setup_owner()
+        with tempfile.TemporaryDirectory() as folder:
+            unit=pathlib.Path(folder,'relay-qwdtt.service')
+            with patch.object(qwdtt_routes,'UNIT',unit):
+                page=self.client.get('/control/qwdtt',base_url=url)
+                self.assertEqual(page.status_code,200);self.assertIn('qWDTT не установлен',page.text)
+                self.assertNotIn('href="/control/qwdtt"',self.client.get('/control/hysteria',base_url=url).text)
+                unit.write_text('[Unit]')
+                page=self.client.get('/control/qwdtt',base_url=url)
+                self.assertIn('qwdtt.js',page.text);self.assertIn('href="/control/qwdtt"',page.text)
+        token=re.search(r'name="csrf" content="([^"]+)"',page.text).group(1)
+        headers={'Origin':url,'X-CSRF-Token':token}
+        self.assertEqual(self.client.post('/control/api/qwdtt/action',base_url=url,json={'op':'create'}).status_code,403)
+        with patch('qwdtt_routes.helper',return_value={'uri':'qwdtt://config?pass=synthetic'}) as helper:
+            response=self.client.post('/control/api/qwdtt/key',base_url=url,json={'id':'abc'},headers=headers)
+            self.assertEqual(response.status_code,200);self.assertTrue(response.json['qr'])
+            self.assertEqual(response.headers['Cache-Control'],'no-store')
+            helper.assert_called_with({'op':'export','id':'abc'})
+            helper.reset_mock()
+            self.assertEqual(self.client.post('/control/api/qwdtt/action',base_url=url,json={'op':'export','id':'abc'},headers=headers).status_code,400)
+            self.assertEqual(self.client.post('/control/api/qwdtt/action',base_url=url,json={'op':'migration_ready'},headers=headers).status_code,400)
+            helper.assert_not_called()
+        with patch('qwdtt_routes.helper',side_effect=ValueError('Для удаления введи точное имя профиля.')):
+            response=self.client.post('/control/api/qwdtt/action',base_url=url,json={'op':'delete','id':'abc'},headers=headers)
+            self.assertEqual(response.status_code,400);self.assertIn('точное имя',response.json['error'])
+        with patch('qwdtt_routes.helper',side_effect=OSError):
+            self.assertEqual(self.client.get('/control/api/qwdtt/state',base_url=url).status_code,503)
+        with self.client.get('/control/static/qwdtt.js',base_url=url) as asset:self.assertEqual(asset.status_code,200)
+
     def test_migration_auth_assets_and_frozen_writes(self):
         from unittest.mock import patch
         import migration_state

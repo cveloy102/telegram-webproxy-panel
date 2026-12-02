@@ -14,6 +14,7 @@ TABLE = '20781'
 MARK = '0x20781'
 OUTER_MARK = '0x20782'
 AWG_RU_MARK = '0x20783'
+QWDTT = 'wdtt0'
 PRIORITIES = ('10781', '10782')
 ROOT = Path('/etc/relay-cascade')
 PRIVATE = '0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4'
@@ -189,6 +190,8 @@ def entry_firewall(uids, enabled):
   type filter hook prerouting priority -150; policy accept;
   iifname "awg-relay" meta mark {AWG_RU_MARK} return
   iifname "awg-relay" meta nfproto ipv4 meta mark set {MARK}
+  iifname "{QWDTT}" meta mark {AWG_RU_MARK} return
+  iifname "{QWDTT}" meta nfproto ipv4 meta mark set {MARK}
  }}
  chain mark_output {{
   type route hook output priority -150; policy accept;
@@ -213,7 +216,11 @@ def entry_firewall(uids, enabled):
   iifname "awg-relay" meta mark {AWG_RU_MARK} oifname "{INTERFACE}" drop
   iifname "awg-relay" meta mark {AWG_RU_MARK} return
   iifname "awg-relay" oifname != "{INTERFACE}" drop
-  iifname "{INTERFACE}" oifname != "awg-relay" drop
+  iifname "{QWDTT}" meta nfproto ipv6 drop
+  iifname "{QWDTT}" meta mark {AWG_RU_MARK} oifname "{INTERFACE}" drop
+  iifname "{QWDTT}" meta mark {AWG_RU_MARK} return
+  iifname "{QWDTT}" oifname != "{INTERFACE}" drop
+  iifname "{INTERFACE}" oifname != {{ "awg-relay", "{QWDTT}" }} drop
   iifname "{INTERFACE}" ct state != {{ established, related }} drop
  }}
  chain input_guard {{

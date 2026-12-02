@@ -41,7 +41,7 @@ def forget_preserved():
     while PRESERVED:PRESERVED.pop().unlink(missing_ok=True)
 STATE=P('/etc/relay-panel/install.json')
 LOG=P('/var/log/relay-panel-install.log')
-SERVICES=['relay-panel','relay-helper','tproxy-server','mtproxy','relay-refresh.timer','relay-awg','amneziawg-server','relay-hy2','hysteria-server','relay-backup','svalka-sync']
+SERVICES=['relay-panel','relay-helper','tproxy-server','mtproxy','relay-refresh.timer','relay-awg','amneziawg-server','relay-hy2','hysteria-server','relay-qwdtt','qwdtt-server','relay-backup','svalka-sync']
 
 
 def open_install_lock():
@@ -229,9 +229,10 @@ def valid_email(value):
 
 COMPONENTS=(('hy2_domain','Hysteria 2','VPN для телефона и компьютера','hysteria_install'),
             ('awg_domain','AmneziaWG 3.1','VPN, устойчивый к блокировкам','amnezia_install'),
+            ('qwdtt_domain','qWDTT','VPN через звонки VK, для AutoTurn','qwdtt_install'),
             ('svalka_domain','СВАЛКА','синхронизация дел и напоминаний','svalka_install'))
 # Fields a component owns: removed together when it is left out at the check step.
-OWNED={'hy2_domain':('hy2_domain','hy2_port'),'awg_domain':('awg_domain','awg_port'),'svalka_domain':('svalka_domain',)}
+OWNED={'hy2_domain':('hy2_domain','hy2_port'),'awg_domain':('awg_domain','awg_port'),'qwdtt_domain':('qwdtt_domain','qwdtt_port'),'svalka_domain':('svalka_domain',)}
 
 
 def domain_rule(options,field):
@@ -546,6 +547,8 @@ def install_files(source,options,work,candidate,mtproxy):
     install_hysteria(sys.modules[__name__],options,work)
     from amnezia_install import install as install_amnezia
     install_amnezia(sys.modules[__name__],options,work)
+    from qwdtt_install import install as install_qwdtt
+    install_qwdtt(sys.modules[__name__],options,work)
     from svalka_install import install as install_svalka,caddy as svalka_caddy
     install_svalka(sys.modules[__name__],options,work,source)
     install_entry(sys.modules[__name__])
@@ -586,6 +589,8 @@ def activate(standby=False):
     activate_hysteria(sys.modules[__name__],json.loads(STATE.read_text()),standby=standby)
     from amnezia_install import activate as activate_amnezia
     activate_amnezia(sys.modules[__name__],json.loads(STATE.read_text()),standby=standby)
+    from qwdtt_install import activate as activate_qwdtt
+    activate_qwdtt(sys.modules[__name__],json.loads(STATE.read_text()),standby=standby)
     from svalka_install import activate as activate_svalka
     activate_svalka(sys.modules[__name__],json.loads(STATE.read_text()),standby=standby)
 
@@ -633,12 +638,14 @@ def summary(options,existing=None):
     rows=[('Панель','https://'+options['domain']+'/control/',None),('Telegram WEB',options['domain'],None)]
     if options.get('hy2_domain'):rows.append(('Hysteria 2',options['hy2_domain']+', UDP-порт '+str(options['hy2_port']),'hy2_domain'))
     if options.get('awg_domain'):rows.append(('AmneziaWG',options['awg_domain']+', UDP-порт '+str(options['awg_port']),'awg_domain'))
+    if options.get('qwdtt_domain'):rows.append(('qWDTT',options['qwdtt_domain']+', порт '+str(options['qwdtt_port'])+' UDP и TCP','qwdtt_domain'))
     if options.get('svalka_domain'):rows.append(('СВАЛКА',options['svalka_domain'],'svalka_domain'))
     for label,value,field in rows:
         added=existing is not None and field and not existing.get(field)
         print('  '+dim(label.ljust(14))+value+(yellow('   ← добавится') if added else ''))
-    udp=[str(options[key]) for key in ('hy2_port','awg_port') if options.get(key)]
-    print('\n  У хостера должны быть открыты входящие: TCP 80, 443'+(' · UDP '+', '.join(udp) if udp else ''))
+    udp=[str(options[key]) for key in ('hy2_port','awg_port','qwdtt_port') if options.get(key)]
+    tcp=['80','443']+([str(options['qwdtt_port'])] if options.get('qwdtt_port') else [])
+    print('\n  У хостера должны быть открыты входящие: TCP '+', '.join(tcp)+(' · UDP '+', '.join(udp) if udp else ''))
 
 
 def fresh_menu(guards,args):

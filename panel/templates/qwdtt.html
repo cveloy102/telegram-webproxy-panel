@@ -1,0 +1,18 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf" content="{{csrf}}"><title>qWDTT / RELAY</title><link rel="stylesheet" href="/control/static/panel.css"><link rel="stylesheet" href="/control/static/hysteria.css"><script src="/control/static/qwdtt.js" defer></script>{% include 'favicon.html' %}</head>
+<body><div id="fsociety-preview"><div class="fc">{% include 'header.html' %}
+{% include 'navigation.html' %}
+<main class="fc-main">{% if migration_blocked %}<p role="status">Сервер остановлен или переносится. <a href="/control/migration">Управление переносом</a></p>{% endif %}
+<div id="message" class="fc-toast" role="status" aria-live="polite"></div>
+{% if not installed %}<div class="fc-heading"><div><div class="fc-label">QWDTT / VK TURN</div><h2>qWDTT не установлен</h2></div></div>
+<p class="fc-muted">Добавить qWDTT на этот сервер: в консоли VPS выполни <code>relay-panel menu</code> и выбери «Добавить». Понадобится домен, указывающий на этот сервер, и открытый порт UDP и TCP (по умолчанию 56000).</p>
+{% else %}<div class="fc-heading"><div><div class="fc-label">QWDTT / VK TURN</div><h2>Профили для своих</h2><p id="address" class="fc-muted">Загрузка…</p></div><div class="fc-actions"><button id="new" class="fc-button fc-primary" disabled>+ Создать профиль</button></div></div>
+<p class="fc-muted">Телефон подключается через серверы звонков VK, а не напрямую к этому серверу. Для каждого человека нужна своя ссылка на звонок VK. Подключение — в AutoTurn или qWDTT для Android, через ссылку или QR-код.</p>
+<div class="fc-stats"><div class="fc-stat"><span class="fc-label">Профилей</span><span class="fc-number" id="count-all">—</span><span class="fc-muted">доступ включён: <span id="count-active">—</span></span></div><div class="fc-stat"><span class="fc-label">Сейчас подключено</span><span class="fc-number" id="count-online">—</span><span class="fc-muted">устройств по данным qWDTT</span></div><div class="fc-stat"><span class="fc-label">Истекают за 7 дней</span><span class="fc-number" id="count-soon">—</span><span class="fc-muted">продли заранее: истёкшие удаляются</span></div></div>
+<div id="alerts"></div>
+<section class="fc-detail" id="routing-panel" hidden aria-label="Маршрут qWDTT"><h3>// Выход в интернет</h3><p id="routing-status" role="status">Загрузка…</p><form id="routing-form" class="qw-routing"><label>Для всех профилей qWDTT<select name="routing" id="routing-mode"><option value="cascade">Всё через каскад</option><option value="ru_split">Российские сайты напрямую, остальное через каскад</option></select></label><button class="fc-button" id="routing-save" disabled>Применить</button></form><p class="fc-muted">Срабатывает сразу. Текущие соединения переподключатся: загрузку или звонок, возможно, придётся повторить. Список российских адресов общий с AmneziaWG.</p></section>
+<div class="fc-grid"><section><div class="fc-section-title"><h3>// Профили</h3><span class="fc-muted" id="updated">—</span></div><div id="users" class="fc-users"></div><p id="empty" hidden>Пока нет профилей. Нажми «Создать профиль».</p></section><section class="fc-detail" id="detail" aria-label="Выбранный профиль"><h3>Выбери профиль</h3></section></div>
+<section><div class="fc-section-title"><h3>// Журнал</h3></div><div id="events" class="fc-events"></div></section>
+{% endif %}
+<footer class="fc-foot"><span>QWDTT / VK TURN / DTLS</span><span id="started">—</span></footer></main>
+<dialog id="dialog"><div id="dialogbody"></div><div class="fc-actions"><button class="fc-button" id="cancel">Закрыть</button></div></dialog>
+</div></div></body></html>

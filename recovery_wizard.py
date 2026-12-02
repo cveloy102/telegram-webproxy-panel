@@ -65,6 +65,10 @@ def options_from_manifest(manifest,address):
         host=domain_name(manifest['amnezia_domain']);port=manifest['amnezia_port']
         if type(port) is not int or not 1024<=port<=65535 or port==options.get('hy2_port'):raise ValueError('Некорректный UDP-порт AmneziaWG в архиве')
         options.update(awg_domain=host,awg_port=port)
+    if manifest.get('qwdtt'):
+        host=domain_name(manifest['qwdtt_domain']);port=manifest['qwdtt_port']
+        if type(port) is not int or not 1024<=port<=65535 or port in (56001,56443,options.get('hy2_port'),options.get('awg_port')):raise ValueError('Некорректный порт qWDTT в архиве.')
+        options.update(qwdtt_domain=host,qwdtt_port=port)
     if manifest.get('svalka'):
         host=domain_name(manifest.get('svalka_domain') or '')
         if host in (options['domain'],options.get('hy2_domain'),options.get('awg_domain')):raise ValueError('Некорректный домен СВАЛКИ в архиве.')
@@ -86,9 +90,16 @@ def domains(data):
     values=[data['options']['domain']]
     if data['options'].get('hy2_domain'):values.append(data['options']['hy2_domain'])
     if data['options'].get('awg_domain'):values.append(data['options']['awg_domain'])
+    if data['options'].get('qwdtt_domain'):values.append(data['options']['qwdtt_domain'])
     if data['options'].get('svalka_domain'):values.append(data['options']['svalka_domain'])
     values.extend(item['host'] for item in data.get('redirects',[]))
     return list(dict.fromkeys(values))
+
+
+def needs_https(data,domain):
+    """AmneziaWG and qWDTT names only have to point here; they have no site or certificate of their own."""
+    o=data['options']
+    return domain not in (o.get('awg_domain'),o.get('qwdtt_domain')) or domain in (o['domain'],o.get('hy2_domain'),o.get('svalka_domain'))
 
 
 def dashboard(data):
@@ -228,7 +239,7 @@ def enable_services(data,setup,root=ROOT):
         # Recheck after human confirmation: DNS may have changed while waiting.
         for domain in domains(data):
             setup.check_dns(domain,data['options']['ip'])
-            if domain!=data['options'].get('awg_domain') or domain==data['options']['domain'] or domain==data['options'].get('hy2_domain'):
+            if needs_https(data,domain):
                 check_domain(data,domain)
         if not state['busy']:backup_api({'op':'migration_resume','confirm':data['options']['domain']})
         deadline=time.monotonic()+180
@@ -244,6 +255,9 @@ def enable_services(data,setup,root=ROOT):
         helper({'op':'migration_ready'})
     if data['options'].get('awg_domain'):
         from awg_routes import helper
+        helper({'op':'migration_ready'})
+    if data['options'].get('qwdtt_domain'):
+        from qwdtt_routes import helper
         helper({'op':'migration_ready'})
     data['complete']=True;save(data,root)
     current=json.loads(setup.STATE.read_text());current['phase']='complete'
@@ -293,6 +307,7 @@ def run_wizard(source,revision,*,setup=None,root=ROOT):
             print('Копия: '+created+'\nTelegram: '+options['domain']+' — профилей: '+str(counts['telegram']))
             if options.get('hy2_domain'):print('Hysteria: '+options['hy2_domain']+' / UDP '+str(options['hy2_port'])+' — профилей: '+str(counts['hysteria']))
             if options.get('awg_domain'):print('AmneziaWG: '+options['awg_domain']+' / UDP '+str(options['awg_port'])+' — профилей: '+str(counts['amnezia']))
+            if options.get('qwdtt_domain'):print('qWDTT: '+options['qwdtt_domain']+' / UDP и TCP '+str(options['qwdtt_port']))
             print('Вернутся прежние пароль и 2FA владельца. Клиентские подключения останутся выключены до отдельного подтверждения.')
             if setup.ask('Восстановить эту копию на этом новом VPS? да / нет','нет',setup.yes_no)!='да':return
             root=Path(root);root.mkdir(parents=True,exist_ok=True);root.chmod(0o700)
@@ -312,7 +327,7 @@ def run_wizard(source,revision,*,setup=None,root=ROOT):
             data['imported']=True;save(data,root);dashboard(data)
         print('\nТЕПЕРЬ ПЕРЕКЛЮЧИ DNS\nВ панели управления доменом замени старый IP в A-записях на '+data['options']['ip']+'. Имена доменов оставь прежними. Удали AAAA у этих имён; эта версия использует IPv4. В Cloudflare выбери DNS only (серое облако).')
         for domain in domains(data):print('  A  '+domain+' → '+data['options']['ip'])
-        print('Открой у хостера входящие TCP 80/443'+''.join(' и UDP '+str(data['options'][k]) for k in ('hy2_port','awg_port') if k in data['options'])+'.')
+        print('Открой у хостера входящие TCP 80/443'+''.join(' и UDP '+str(data['options'][k]) for k in ('hy2_port','awg_port') if k in data['options'])+(' и UDP+TCP '+str(data['options']['qwdtt_port']) if data['options'].get('qwdtt_port') else '')+'.')
         print('Мастер дождётся обновления DNS и проверит HTTPS. Начинать установку заново не нужно.\nЕсли DNS уже переключён, проверка пройдёт автоматически. Кэши у клиентов могут обновиться позже.')
         # Never trust an old green checkpoint for an external, changeable condition.
         data['dns']=False;data['https']=False;save(data,root)
@@ -320,7 +335,7 @@ def run_wizard(source,revision,*,setup=None,root=ROOT):
             wait_check('DNS '+domain,lambda domain=domain:setup.check_dns(domain,data['options']['ip']))
         data['dns']=True;save(data,root)
         for domain in domains(data):
-            if domain==data['options'].get('awg_domain') and domain not in (data['options']['domain'],data['options'].get('hy2_domain')):continue
+            if not needs_https(data,domain):continue
             wait_check('HTTPS '+domain,lambda domain=domain:check_domain(data,domain))
         data['https']=True;save(data,root);dashboard(data)
         if enable_services(data,setup,root):

@@ -98,6 +98,8 @@ from cascade_routes import register as register_cascade
 register_cascade(app,authorized,csrf)
 from svalka_routes import register as register_svalka
 register_svalka(app,authorized,csrf)
+from qwdtt_routes import register as register_qwdtt
+register_qwdtt(app,authorized,csrf)
 
 @app.context_processor
 def migration_context():
@@ -407,7 +409,7 @@ def api_ack():
 
 @app.get(PREFIX+'/static/<path:name>')
 def assets(name):
-    if name not in ('panel.css','panel.js','hysteria.css','hysteria.js','amnezia.js','backups.js','backups.css','migration.js','cascade.js','cascade.css','svalka.js','svalka.css','favicon.svg','favicon.ico','apple-touch-icon.png'):
+    if name not in ('panel.css','panel.js','hysteria.css','hysteria.js','amnezia.js','backups.js','backups.css','migration.js','cascade.js','cascade.css','svalka.js','svalka.css','qwdtt.js','favicon.svg','favicon.ico','apple-touch-icon.png'):
         abort(404)
     return app.send_static_file(name)
 

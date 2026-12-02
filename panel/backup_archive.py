@@ -14,6 +14,9 @@ import tempfile
 import time
 
 MAX_EXPANDED=512*1024*1024
+# qWDTT keeps profiles, device keys and its local admin credentials in these files; nothing else is copied.
+QWDTT_FILES=('settings.json','id.key','events.json','wdtt/passwords.json','wdtt/wg-keys.dat','wdtt/owner-password',
+             'wdtt/admin-token','wdtt/admin.crt','wdtt/admin.key')
 
 def layout(prefix='relay',panel_dir=None):
     return {
@@ -22,6 +25,7 @@ def layout(prefix='relay',panel_dir=None):
       'hy2':Path('/var/lib/'+prefix+'-hy2'),
       'awg':Path('/var/lib/'+prefix+'-awg'),
       'cascade':Path('/etc/'+prefix+'-cascade'),
+      'qwdtt':Path('/var/lib/'+prefix+'-qwdtt'),
       'usage':Path('/var/lib/tproxy-accounting/usage.json'),
       'site':Path(os.getenv('RELAY_BACKUP_SITE','/srv/relay-site')),
       'hy2config':Path('/etc/hysteria/config.yaml'),
@@ -63,6 +67,12 @@ def build_tar(output,paths,backup_dir=None):
                 if path.is_file():
                     dest=temp/('cascade_'+name);dest.write_bytes(path.read_bytes());dest.chmod(0o600)
                     files['cascade/'+name]=dest
+        if paths.get('qwdtt') and (paths['qwdtt']/'settings.json').is_file():
+            for name in QWDTT_FILES:
+                path=paths['qwdtt']/name
+                if path.is_file() and not path.is_symlink():
+                    dest=temp/('qwdtt_'+name.replace('/','_'));dest.write_bytes(path.read_bytes());dest.chmod(0o600)
+                    files['qwdtt/'+name]=dest
         for logical,folder in [('site',paths['site']),('hysteria/cover',paths['hy2cover'])]:
             if folder.exists():
                 for path in folder.rglob('*'):
@@ -92,6 +102,9 @@ def build_tar(output,paths,backup_dir=None):
             metadata.update(amnezia=True,amnezia_domain=settings['host'],amnezia_port=settings['port'])
         if 'svalka/data.db' in files:
             metadata.update(svalka=True,svalka_domain=svalka_domain())
+        if 'qwdtt/settings.json' in files:
+            settings=json.loads(files['qwdtt/settings.json'].read_text())
+            metadata.update(qwdtt=True,qwdtt_domain=settings['host'],qwdtt_port=settings['port'])
         total=0
         with tarfile.open(fileobj=output,mode='w|gz') as archive:
             for name,path in files.items():
@@ -125,7 +138,7 @@ def inspect_tar(path,destination):
         for item in archive:
             name=item.name
             if not item.isfile() or name.startswith('/') or '..' in Path(name).parts or '\\' in name or name in names:raise ValueError('Небезопасная структура архива.')
-            if name!='manifest.json' and name not in ('telegram/users.json','telegram/usage.json','owner/auth.json','owner/panel.sqlite3','hysteria/hy2.sqlite3','amnezia/awg.sqlite3','backup/config.json','backup/rclone.conf','cascade/state.json','cascade/private.key','cascade/public.key','cascade/transport.json','svalka/data.db') and not name.startswith(('site/','hysteria/cover/')):raise ValueError('Неизвестный файл в архиве.')
+            if name!='manifest.json' and name not in ('telegram/users.json','telegram/usage.json','owner/auth.json','owner/panel.sqlite3','hysteria/hy2.sqlite3','amnezia/awg.sqlite3','backup/config.json','backup/rclone.conf','cascade/state.json','cascade/private.key','cascade/public.key','cascade/transport.json','svalka/data.db')+tuple('qwdtt/'+x for x in QWDTT_FILES) and not name.startswith(('site/','hysteria/cover/')):raise ValueError('Неизвестный файл в архиве.')
             names.add(name);total+=item.size
             if total>MAX_EXPANDED or len(names)>2000:raise ValueError('Архив превышает допустимый размер.')
             members.append(item)
@@ -146,6 +159,7 @@ def inspect_tar(path,destination):
         validate_transport(json.loads(transport.read_text()))
         if not (destination/'cascade/state.json').exists():raise ValueError('Транспорт без состояния каскада.')
     if bool(manifest.get('svalka'))!=(destination/'svalka/data.db').exists():raise ValueError('Неполная копия СВАЛКИ.')
+    validate_qwdtt(destination/'qwdtt',manifest)
     for name in ('owner/panel.sqlite3','hysteria/hy2.sqlite3','amnezia/awg.sqlite3','svalka/data.db'):
         p=destination/name
         if p.exists():
@@ -178,6 +192,21 @@ def inspect_tar(path,destination):
                 for row in c.execute('SELECT address FROM routing_pending'):
                     if type(row[0]) is not int or not 2<=row[0]<=254:raise ValueError('Некорректное состояние маршрутизации AWG')
     return manifest
+
+def validate_qwdtt(folder,manifest):
+    """All or nothing: settings, keys and the profile database must be present and consistent."""
+    if bool(manifest.get('qwdtt'))!=(folder/'settings.json').exists():raise ValueError('Неполная копия qWDTT.')
+    if not manifest.get('qwdtt'):return
+    from qwdtt_control import validate_settings
+    for name in QWDTT_FILES:
+        if name!='events.json' and not (folder/name).is_file():raise ValueError('Неполная копия qWDTT.')
+    settings=validate_settings(json.loads((folder/'settings.json').read_text()))
+    if settings['host']!=manifest.get('qwdtt_domain') or settings['port']!=manifest.get('qwdtt_port'):raise ValueError('Настройки qWDTT не совпадают с манифестом.')
+    database=json.loads((folder/'wdtt/passwords.json').read_text())
+    if not isinstance(database,dict) or not isinstance(database.get('passwords'),dict) or not isinstance(database.get('devices',{}),dict) or len(database['passwords'])>1000:
+        raise ValueError('Некорректная база профилей qWDTT.')
+    if not re.fullmatch(r'[0-9a-f]{64}',(folder/'id.key').read_text().strip()):raise ValueError('Некорректный ключ qWDTT.')
+    if len((folder/'wdtt/wg-keys.dat').read_text().split())<4:raise ValueError('Некорректные ключи qWDTT.')
 
 def decrypt(ciphertext,identity,destination):
     """The private identity lives in a tmpfs file only for this operation."""
