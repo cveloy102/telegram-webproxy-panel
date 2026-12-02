@@ -8,14 +8,16 @@ SHA256='907ba8c9693edb104b20582681fb7dc15639d5b64a9cbb616a7b539190a86691'
 
 
 def ask_options(setup,options):
+    """Details of an addition the person already chose; the choice itself is the installer's component list."""
     if options.get('hy2_domain'):return
-    if setup.ask('Установить также Hysteria 2? да / нет','да',setup.yes_no)!='да':return
+    print('\n  '+setup.bold('Hysteria 2'))
     def host(value):
         value=setup.domain_name(value)
-        if value==options['domain']:raise ValueError('Для Hysteria нужен другой поддомен, например hy2.example.com.')
+        if value in (options['domain'],options.get('svalka_domain')):
+            raise ValueError('Для Hysteria нужен свой поддомен, например hy2.example.com.')
         return value
-    domain=setup.ask('Отдельный домен Hysteria (например hy2.example.com, без https:// и пути)',validate=host)
-    setup.check_dns(domain,options['ip'])
+    prompt='  Домен Hysteria (без https://)'
+    domain=setup.ask(prompt,setup.suggested_domain('hy2',options['domain']),host)
     def port(value):
         if not value.isascii() or not value.isdecimal() or not 1024<=int(value)<=65535:
             raise ValueError('Введи номер UDP-порта от 1024 до 65535 или нажми Enter для 24443.')
@@ -23,7 +25,7 @@ def ask_options(setup,options):
         if value==options.get('awg_port'):raise ValueError('Порт уже выбран для AmneziaWG')
         setup.check_udp_port(value)
         return value
-    number=setup.ask('UDP-порт Hysteria (число от 1024 до 65535)','24443',port)
+    number=setup.ask('  UDP-порт Hysteria (число от 1024 до 65535)','24443',port)
     options.update(hy2_domain=domain,hy2_port=number)
 
 def caddy(domain):
@@ -54,6 +56,7 @@ def install(setup,options,work):
         setup.write(config,yaml.safe_dump(value),mode=0o640,group='hysteria')
     cover=Path('/var/lib/hysteria/cover/index.html')
     if not cover.exists():setup.write(cover,setup.render_site(options))
+    print('  · Hysteria 2: скачиваю официальную программу…',flush=True)
     binary=work/'hysteria';setup.download('https://github.com/HyNetworks/hysteria/releases/download/app/v'+VERSION+'/hysteria-linux-amd64',binary,SHA256)
     # Replace by rename; a running old process keeps its inode until restart.
     import shutil,os

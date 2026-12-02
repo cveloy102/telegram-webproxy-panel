@@ -7,7 +7,17 @@ REF="${RELAY_PANEL_REF:-main}"
 [[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo 'Некорректная версия установщика.' >&2; exit 1; }
 
 if [[ "${1:-}" == '--help' ]]; then
-  echo 'Установка: bash install.sh. Восстановление: --recover. Выходной узел: --exit-node. Подготовить туннель до установки RU: --prepare-cascade. Нужны root и Ubuntu 24.04 amd64.'
+  cat <<'HELP'
+AutoTURN relay — установщик. Нужны root и Ubuntu 24.04 amd64.
+
+  без параметров      меню: установить, перенести со старого сервера, обновить
+  --update            сразу обновить установленную панель
+  --recover           перенести панель со старого сервера (мастер восстановления)
+  --exit-node         зарубежный выходной узел каскада
+  --prepare-cascade   туннель до установки, если с сервера не открывается Telegram
+
+После установки то же самое доступно командой relay-panel (relay-panel help).
+HELP
   exit 0
 fi
 if (( EUID != 0 )); then
@@ -26,6 +36,8 @@ curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --ma
   --proto '=https' --proto-redir '=https' \
   "https://api.github.com/repos/$REPOSITORY/commits/$REF" -o "$work/commit.json"
 commit="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha"])' "$work/commit.json")"
+committed="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"]["committer"]["date"])' "$work/commit.json" 2>/dev/null || true)"
+[[ "$committed" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || committed=''
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo 'GitHub вернул некорректную версию.' >&2; exit 1; }
 curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 180 \
   --proto '=https' --proto-redir '=https' \
@@ -44,4 +56,4 @@ directories=list(destination.iterdir())
 if len(directories)!=1 or not directories[0].is_dir():raise SystemExit('Неожиданный формат архива.')
 directories[0].rename(root/'project')
 PY
-python3 "$work/project/installer.py" --source "$work/project" --revision "$commit" "$@"
+python3 "$work/project/installer.py" --source "$work/project" --revision "$commit" --revision-date "$committed" "$@"

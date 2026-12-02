@@ -109,6 +109,16 @@ class RecoveryWizardTests(unittest.TestCase):
                 wizard.check_https('example.com')
                 build.return_value.open.assert_called_once_with('https://example.com/',timeout=8)
 
+    def test_stopped_svalka_behind_valid_tls_passes_while_services_are_off(self):
+        data={'options':{'domain':'tg.example.com','svalka_domain':'sync.example.com'}}
+        with patch.object(wizard.urllib.request,'build_opener') as build:
+            build.return_value.open.side_effect=wizard.urllib.error.HTTPError('https://sync.example.com/api/health',502,'bad gateway',{},None)
+            wizard.check_domain(data,'sync.example.com')
+            build.return_value.open.assert_called_once_with('https://sync.example.com/api/health',timeout=8)
+            # The same answer from the panel itself is still an error.
+            build.return_value.open.side_effect=wizard.urllib.error.HTTPError('https://tg.example.com/control/',502,'bad gateway',{},None)
+            with self.assertRaises(RuntimeError):wizard.check_domain(data,'tg.example.com')
+
     def test_panel_redirect_and_service_failure_remain_errors(self):
         for panel,code in ((True,302),(True,503),(False,503),(False,404)):
             with self.subTest(panel=panel,code=code),patch.object(wizard.urllib.request,'build_opener') as build:

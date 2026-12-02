@@ -42,7 +42,50 @@ def show_access():
             expires=dt.datetime.fromtimestamp(cfg['setup_expires'],dt.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
             print('Действует до '+expires+'. Задай пароль в браузере и подключи аутентификатор.')
     print('Дальше: «Выдать ключ» → «Ссылка / QR». Нужен Telegram с типом прокси WEB.')
-    print('Состояние служб: relay-panel status\nРезервная копия: relay-panel backup')
+    print('Зашифрованные копии на Google Диск включаются в панели: «Резервные копии».')
+    print('\nОбновить потом: relay-panel update · меню: relay-panel menu · все команды: relay-panel help')
+
+REPOSITORY='cveloy102/telegram-webproxy-panel'
+HELP='''AutoTURN relay — команды на сервере (нужен root):
+
+  relay-panel update       обновить панель до последней версии
+  relay-panel menu         меню установщика: обновить, проверить, добавить компонент
+  relay-panel status       состояние служб
+  relay-panel setup-code   новый код первого входа (только пока владелец не создан)
+  relay-panel backup       копия для отката на этом сервере (без шифрования)
+  relay-panel restore      восстановить зашифрованную копию на этот сервер
+  relay-panel migration status | stop | resume
+                           переезд: остановить этот сервер и вернуть его в работу
+  relay-panel help         эта справка
+
+Подробнее: https://github.com/'''+REPOSITORY+'''#readme'''
+
+
+def installer(arguments):
+    """Download the published install.sh (the same one the README command runs) and start it here."""
+    ref=os.environ.get('RELAY_PANEL_REF','main')
+    if not re.fullmatch(r'[A-Za-z0-9._/-]+',ref):raise RuntimeError('Некорректная версия установщика в RELAY_PANEL_REF.')
+    url='https://raw.githubusercontent.com/'+REPOSITORY+'/'+ref+'/install.sh'
+    with tempfile.TemporaryDirectory(prefix='relay-panel-update-') as temp:
+        script=P(temp)/'install.sh'
+        request=urllib.request.Request(url,headers={'User-Agent':'RelayPanel'})
+        try:
+            with urllib.request.urlopen(request,timeout=60) as response:script.write_bytes(response.read(1024*1024))
+        except OSError as error:raise RuntimeError('Не удалось скачать установщик с GitHub. Проверь интернет на сервере. '+str(error)) from None
+        process=subprocess.Popen(['bash',str(script),*arguments])
+        while True:
+            # Ctrl+C reaches the installer too: it says what happened and exits on its own.
+            try:return process.wait()
+            except KeyboardInterrupt:continue
+
+
+def installed_units(names):
+    """Only units that exist here: an optional protocol that was never installed is not an error."""
+    found=[]
+    for name in names:
+        state=subprocess.run(['systemctl','show','-p','LoadState','--value',name],capture_output=True,text=True).stdout.strip()
+        if state=='loaded':found.append(name)
+    return found
 
 def backup(include_programs=False):
     BACKUPS.mkdir(parents=True,exist_ok=True);BACKUPS.chmod(0o700)
@@ -226,8 +269,13 @@ def refresh_active():
     finally:temp.unlink(missing_ok=True)
 
 def main():
-    if os.geteuid()!=0:raise RuntimeError('Нужен root: sudo relay-panel '+(' '.join(sys.argv[1:])))
     command=sys.argv[1] if len(sys.argv)>1 else 'status'
+    if command in ('help','-h','--help'):print(HELP);return
+    if os.geteuid()!=0:raise RuntimeError('Нужен root: sudo relay-panel '+(' '.join(sys.argv[1:])))
+    if command in ('update','menu'):
+        code=installer(['--update'] if command=='update' else [])
+        if code:sys.exit(code)
+        return
     sys.path.insert(0,str(P(__file__).parent/'panel'))
     if command=='migration':
         from backup_routes import helper
@@ -238,9 +286,12 @@ def main():
         print(json.dumps(helper(payload),ensure_ascii=False,indent=2));return
     if command=='status':
         state=json.loads((ROOT/'install.json').read_text())
-        print('Relay Panel '+state.get('version','· установка не завершена')+'\nhttps://'+state['domain']+'/control/')
-        subprocess.run(['systemctl','--no-pager','--full','status',*NAMES,'caddy'],check=False)
-    elif command=='backup':print('Копия с ключами и настройками (храни как пароль): '+str(backup()))
+        print('AutoTURN relay '+state.get('version','· установка не завершена')+'\nhttps://'+state['domain']+'/control/')
+        subprocess.run(['systemctl','--no-pager','--full','status',*installed_units(NAMES+['caddy'])],check=False)
+    elif command=='backup':
+        from installer import BACKUP_NOTE
+        print('Копия для отката сохранена: '+str(backup()))
+        print(BACKUP_NOTE)
     elif command=='restore':
         from restore import main as restore
         restore(sys.argv[2:])
@@ -252,8 +303,9 @@ def main():
         json_write(DATA/'auth.json',cfg,mode=0o600,user='relayadmin',group='relayadmin');write(ROOT/'setup-code',code+'\n',mode=0o600)
         subprocess.run(['systemctl','restart','relay-panel'],check=True);show_access()
     elif command=='refresh':refresh()
-    else:raise RuntimeError('Команды: status, backup, restore, migration status|stop|resume, setup-code. Для обновления повтори команду установки из README.')
+    else:raise RuntimeError('Неизвестная команда «'+command+'». Список команд: relay-panel help')
 
 if __name__=='__main__':
     try:main()
     except (RuntimeError,OSError,ValueError) as error:print('Ошибка: '+str(error),file=sys.stderr);sys.exit(1)
+    except KeyboardInterrupt:print('\nПрервано.',file=sys.stderr);sys.exit(130)

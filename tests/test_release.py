@@ -20,7 +20,7 @@ class RestoreMatrix(unittest.TestCase):
         import amnezia_install,hysteria_install
         for module,field in ((hysteria_install,'hy2_port'),(amnezia_install,'awg_port')):
             options={'domain':'tg.example.com','ip':'1.1.1.1'}
-            with self.subTest(protocol=field),patch('builtins.input',side_effect=['да','vpn.example.com','51820','51821']),\
+            with self.subTest(protocol=field),patch('builtins.input',side_effect=['vpn.example.com','51820','51821']),\
                  patch.object(setup,'check_dns'),patch.object(setup,'check_udp_port',side_effect=[ValueError('busy'),None]) as check,\
                  contextlib.redirect_stdout(io.StringIO()):
                 module.ask_options(setup,options)
@@ -71,16 +71,26 @@ class EntryMenus(unittest.TestCase):
     def test_exit_and_invalid_menu_retry_on_fresh_and_existing(self):
         for existing in (False,True):
             if existing:self.existing()
-            with patch('builtins.input',side_effect=['wrong','9','0']):setup.main()
+            with patch('builtins.input',side_effect=['wrong','7','0']):setup.main()
         self.packages.assert_not_called();self.install.assert_not_called();self.run.assert_not_called()
 
     def test_check_and_backup_do_not_update_or_offer_protocols(self):
         self.existing()
-        for choice in ('1','2'):
+        for choice in ('2','3'):
             with patch('builtins.input',return_value=choice):setup.main()
         self.health.assert_called_once_with('tg.example.com')
         self.backup.assert_called_once_with()
         self.packages.assert_not_called();self.optional.assert_not_called();self.install.assert_not_called()
+
+    def test_busy_server_can_still_become_a_cascade_exit(self):
+        def busy(existing,clean=True):
+            if clean:raise RuntimeError('Порт 80 уже занят.')
+        with patch.object(setup,'preflight',side_effect=busy),patch('cascade_install.install_exit') as exit_node:
+            with patch('builtins.input',side_effect=['9','1']):setup.main()
+            exit_node.assert_called_once()
+            with patch.object(setup,'new_options') as dialogue,patch('builtins.input',side_effect=['1']),self.assertRaisesRegex(RuntimeError,'Порт 80'):setup.main()
+            dialogue.assert_not_called()
+        self.packages.assert_not_called()
 
     def test_fresh_recovery_dispatches_without_installation(self):
         with patch('builtins.input',return_value='2'):setup.main()
@@ -90,7 +100,7 @@ class EntryMenus(unittest.TestCase):
         with patch.object(setup,'new_options',return_value=self.options),patch('builtins.input',side_effect=['1','нет']):setup.main()
         self.assertFalse(self.state.exists())
         self.existing();before=self.state.read_bytes()
-        with patch('builtins.input',side_effect=['3','нет']):setup.main()
+        with patch('builtins.input',side_effect=['1','нет']):setup.main()
         self.assertEqual(self.state.read_bytes(),before)
         self.packages.assert_not_called();self.run.assert_not_called();self.install.assert_not_called()
 
@@ -99,7 +109,7 @@ class EntryMenus(unittest.TestCase):
         self.backup.side_effect=OSError('disk full')
         with patch.object(setup,'users'),patch.object(setup,'build',return_value=(Path('relay'),Path('mtproxy'))),\
              patch.object(setup,'directory'),patch.object(setup,'json_write'),\
-             patch('builtins.input',side_effect=['3','да']),self.assertRaisesRegex(OSError,'disk full'):
+             patch('builtins.input',side_effect=['1','да']),self.assertRaisesRegex(OSError,'disk full'):
             setup.main()
         self.run.assert_any_call('systemctl','restart','relay-helper','relay-panel')
         self.install.assert_not_called();self.assertEqual(self.state.read_bytes(),before)
@@ -109,7 +119,7 @@ class EntryMenus(unittest.TestCase):
         self.install.side_effect=KeyboardInterrupt
         with patch.object(setup,'users'),patch.object(setup,'build',return_value=(Path('relay'),Path('mtproxy'))),\
              patch.object(setup,'directory'),patch.object(setup,'json_write'),patch('manage.restore_internal') as restore,\
-             patch('builtins.input',side_effect=['3','да']),self.assertRaises(KeyboardInterrupt):
+             patch('builtins.input',side_effect=['1','да']),self.assertRaises(KeyboardInterrupt):
             setup.main()
         restore.assert_called_once_with(self.folder/'copy.tar.gz')
 

@@ -61,12 +61,13 @@ class InstallerTests(unittest.TestCase):
         for has_hy2 in (False,True):
             for has_awg in (False,True):
                 options={'domain':'tg.example.com','ip':'1.1.1.1','version':'0.3.0-beta.1'}
-                answers=[]
                 if has_hy2:options.update(hy2_domain='old-hy2.example.com',hy2_port=24443)
-                else:answers+=['да','hy2.example.com','24443']
                 if has_awg:options.update(awg_domain='old-awg.example.com',awg_port=51820)
-                else:answers+=['да','awg.example.com','51820']
-                answers+=['нет']
+                # The list shows only what is missing, in order; СВАЛКА is always offered last and declined here.
+                offered=[name for name,has in (('hy2',has_hy2),('awg',has_awg)) if not has]
+                answers=[' '.join(str(offered.index(name)+1) for name in offered)]
+                if not has_hy2:answers+=['hy2.example.com','24443']
+                if not has_awg:answers+=['awg.example.com','51820']
                 before=dict(options)
                 with self.subTest(hysteria=has_hy2,amnezia=has_awg),patch('builtins.input',side_effect=answers) as user_input,patch.object(installer,'check_dns'),patch('socket.socket'),contextlib.redirect_stdout(io.StringIO()):
                     installer.optional_protocols(options)
@@ -83,7 +84,7 @@ import recovery_wizard
 with tempfile.TemporaryDirectory() as folder:
     root=Path(folder)
     installer.STATE=root/'install.json'
-    installer.preflight=lambda existing:None
+    installer.preflight=lambda existing,clean=True:None
     installer.public_ipv4=lambda:'45.67.202.147'
     installer.check_dns=lambda *args:None
     installer.open_install_lock=lambda:open(root/'install.lock','a')
@@ -98,16 +99,13 @@ with tempfile.TemporaryDirectory() as folder:
     print('CANCELLED_NO_CHANGES')
 '''
         with Terminal(code,raw=True) as terminal:
-            terminal.expect('0 — выход [Enter — 1]: ');terminal.send('\n')
-            terminal.expect('без https:// и пути): ');terminal.send('tg.hl100.ru\n')
-            terminal.expect('Публичный IPv4 этого VPS [Enter — 45.67.202.147]: ');terminal.send('\n')
-            terminal.expect('Название страницы (можно по-русски) [Enter — Свои люди]: ');terminal.send('Мой прокси\n')
-            terminal.expect('пусто — без кнопки) [Enter — пропустить]: ');terminal.send('\n')
-            terminal.expect('нейтральная [Enter — 1]: ');terminal.send('\n')
-            terminal.expect('необязательно) [Enter — пропустить]: ');terminal.send('\n')
-            terminal.expect('Установить также Hysteria 2? да / нет [Enter — да]: ');terminal.send('нет\n')
-            terminal.expect('Установить также AmneziaWG 3.1? да / нет [Enter — нет]: ');terminal.send('\n')
-            terminal.expect('Установить сервер синхронизации СВАЛКИ (дела и напоминания: телефон ↔ компьютер)? да / нет [Enter — нет]: ');terminal.send('\n')
+            terminal.expect('Выйти');terminal.expect('Выбор [Enter — 1]: ');terminal.send('\n')
+            terminal.expect('без https://): ');terminal.send('tg.hl100.ru\n')
+            terminal.expect('IP этого сервера [Enter — 45.67.202.147]: ');terminal.send('\n')
+            terminal.expect('Email для HTTPS-сертификата (необязательно) [Enter — пропустить]: ');terminal.send('\n')
+            terminal.expect('Номера через пробел, можно добавить и позже [Enter — пропустить]: ');terminal.send('\n')
+            terminal.expect('Шаг 3 из 3');terminal.expect('tg.hl100.ru');terminal.expect('указывает на этот сервер')
+            terminal.expect('Всё готово к установке');terminal.expect('TCP 80, 443')
             terminal.expect('Начать? да / нет [Enter — нет]: ');terminal.send('maybe\n')
             terminal.expect('Введи да или нет');terminal.expect('Начать? да / нет [Enter — нет]: ');terminal.send('\n')
             terminal.expect('CANCELLED_NO_CHANGES');terminal.finish()
@@ -131,41 +129,37 @@ with tempfile.TemporaryDirectory() as folder:
     def test_complete_options_dialogue_defaults_formats_and_retry(self):
         code='import installer,json; installer.public_ipv4=lambda:"45.67.202.147"; installer.check_dns=lambda *args:None; installer.check_udp_port=lambda *args:None; print("OPTIONS:"+json.dumps(installer.new_options(),ensure_ascii=False))'
         with Terminal(code,raw=True) as terminal:
-            terminal.expect('без https:// и пути): ');terminal.send('tg.hl100.ru\n')
-            terminal.expect('Публичный IPv4 этого VPS [Enter — 45.67.202.147]: ');terminal.send('\n')
-            terminal.expect('Название страницы (можно по-русски) [Enter — Свои люди]: ');terminal.send('\n')
-            contact_prompt='Telegram для кнопки связи (@username или username; пусто — без кнопки) [Enter — пропустить]: '
-            theme_prompt='Тема страницы: 1 — тёмная пиксельная, 2 — нейтральная [Enter — 1]: '
-            email_prompt='Email для сертификата (например name@example.com; необязательно) [Enter — пропустить]: '
-            hy2_prompt='Отдельный домен Hysteria (например hy2.example.com, без https:// и пути): '
+            terminal.expect('без https://): ');terminal.send('tg.hl100.ru\n')
+            terminal.expect('IP этого сервера [Enter — 45.67.202.147]: ');terminal.send('\n')
+            email_prompt='Email для HTTPS-сертификата (необязательно) [Enter — пропустить]: '
+            pick_prompt='Номера через пробел, можно добавить и позже [Enter — пропустить]: '
+            hy2_prompt='Домен Hysteria (без https://) [Enter — hy2.hl100.ru]: '
             port_prompt='UDP-порт Hysteria (число от 1024 до 65535) [Enter — 24443]: '
-            terminal.expect(contact_prompt)
-            terminal.send('https://t.me/example_user\n')
-            terminal.expect('Telegram username');terminal.expect(contact_prompt);terminal.send('@example_user\n')
-            terminal.expect(theme_prompt);terminal.send('3\n')
-            terminal.expect('Введи 1');terminal.expect(theme_prompt);terminal.send('2\n')
             terminal.expect(email_prompt)
             terminal.send('bad-email\n');terminal.expect('Нужен email');terminal.expect(email_prompt);terminal.send(' hl100@yandex.ru \n')
-            terminal.expect('Установить также Hysteria 2? да / нет [Enter — да]: ');terminal.send('\n')
+            terminal.expect('СВАЛКА');terminal.expect(pick_prompt);terminal.send('4\n')
+            terminal.expect('Введи номера');terminal.expect(pick_prompt);terminal.send('1\n')
             terminal.expect(hy2_prompt);terminal.send('tg.hl100.ru\n')
-            terminal.expect('другой поддомен');terminal.expect(hy2_prompt);terminal.send('hy2.hl100.ru\n')
+            terminal.expect('свой поддомен');terminal.expect(hy2_prompt);terminal.send('\n')
             terminal.expect(port_prompt)
             for invalid in ('abc','80','70000'):
                 terminal.send(invalid+'\n');terminal.expect('Введи номер UDP-порта');terminal.expect(port_prompt)
-            terminal.send('\n');terminal.expect('Установить также AmneziaWG 3.1? да / нет [Enter — нет]: ');terminal.send('\n')
-            terminal.expect('Установить сервер синхронизации СВАЛКИ (дела и напоминания: телефон ↔ компьютер)? да / нет [Enter — нет]: ');terminal.send('\n');terminal.expect('OPTIONS:');terminal.expect('\r\n');terminal.finish()
+            terminal.send('\n')
+            terminal.expect('Шаг 3 из 3');terminal.expect('hy2.hl100.ru');terminal.expect('указывает на этот сервер')
+            terminal.expect('OPTIONS:');terminal.expect('\r\n');terminal.finish()
             options=json.loads(terminal.output.split(b'OPTIONS:',1)[1].splitlines()[0])
         self.assertEqual(options['title'],'Свои люди')
-        self.assertEqual(options['contact'],'example_user')
-        self.assertEqual(options['theme'],'minimal')
+        self.assertEqual(options['contact'],'')
+        self.assertEqual(options['theme'],'pixel')
         self.assertEqual(options['email'],'hl100@yandex.ru')
         self.assertEqual(options['ip'],'45.67.202.147')
         self.assertEqual(options['hy2_domain'],'hy2.hl100.ru')
         self.assertEqual(options['hy2_port'],24443)
+        self.assertNotIn('awg_domain',options);self.assertNotIn('svalka_domain',options)
 
     def test_optional_fields_can_be_skipped_and_hysteria_disabled(self):
         import installer
-        with patch('builtins.input',side_effect=['tg.example.com','','','','','','нет','нет','нет']),\
+        with patch('builtins.input',side_effect=['tg.example.com','','','']),\
              patch.object(installer,'public_ipv4',return_value='45.67.202.147'),\
              patch.object(installer,'check_dns'),contextlib.redirect_stdout(io.StringIO()):
             options=installer.new_options()
@@ -206,6 +200,66 @@ with tempfile.TemporaryDirectory() as folder:
                 connection,_=listener.accept();connection.close()
                 self.assertEqual(client.recv(1),b'')
         check_tcp_port(port)
+
+    def verify(self,answers,failing,fields=('domain','awg_domain'),once=False):
+        """failing: domains whose DNS check fails (only the first time when once=True)."""
+        import installer
+        options={'domain':'tg.example.com','ip':'203.0.113.10','awg_domain':'awg.example.com','awg_port':51820}
+        seen=set()
+        def dns(domain,address):
+            if domain in failing and not (once and domain in seen):
+                seen.add(domain);raise RuntimeError('домен пока не найден')
+        with patch('builtins.input',side_effect=answers),patch.object(installer,'check_dns',side_effect=dns) as check,\
+             patch.object(installer,'flush_dns_cache'),contextlib.redirect_stdout(io.StringIO()) as output:
+            installer.verify_domains(options,list(fields),'Шаг 3 из 3')
+        return options,check,output.getvalue()
+
+    def test_dns_failure_offers_retry_instead_of_exiting(self):
+        options,check,output=self.verify([''],{'awg.example.com'},once=True)
+        self.assertEqual(check.call_count,4)
+        for text in ('Шаг 3 из 3','Домен пока не найден','пока не готов','проверить снова','указывает на этот сервер'):self.assertIn(text,output)
+        self.assertEqual(options['awg_domain'],'awg.example.com')
+
+    def test_dns_failure_can_fix_skip_or_leave(self):
+        import installer
+        options,check,_=self.verify(['2','vpn.example.com'],{'awg.example.com'})
+        self.assertEqual(options['awg_domain'],'vpn.example.com');self.assertEqual(check.call_args[0],('vpn.example.com','203.0.113.10'))
+        options,_,output=self.verify(['3'],{'awg.example.com'})
+        self.assertNotIn('awg_domain',options);self.assertNotIn('awg_port',options);self.assertIn('relay-panel menu',output)
+        with self.assertRaises(installer.Cancelled):self.verify(['0'],{'awg.example.com'})
+        # The panel's own domain cannot be left out: its number is not offered.
+        with self.assertRaises(installer.Cancelled):self.verify(['3','0'],{'tg.example.com'})
+
+    def test_version_dates_and_summary(self):
+        import installer
+        self.assertEqual(installer.human_date('2026-12-01T10:20:30Z'),'1 декабря 2026')
+        for bad in ('','2026-13-01T00:00:00Z','yesterday'):self.assertEqual(installer.human_date(bad),'')
+        self.assertEqual(installer.version_text('0.6.0','2026-11-20T00:00:00Z'),'0.6.0 от 20 ноября 2026')
+        self.assertEqual(installer.version_text('0.6.0',''),'0.6.0')
+        self.assertEqual(installer.suggested_domain('hy2','tg.example.com'),'hy2.example.com')
+        self.assertEqual(installer.suggested_domain('awg','example.com'),'awg.example.com')
+        options={'domain':'tg.example.com','hy2_domain':'hy2.example.com','hy2_port':24443,'awg_domain':'awg.example.com','awg_port':51820}
+        with contextlib.redirect_stdout(io.StringIO()) as output:installer.summary(options,{'domain':'tg.example.com','hy2_domain':'hy2.example.com'})
+        text=output.getvalue()
+        self.assertIn('https://tg.example.com/control/',text);self.assertIn('TCP 80, 443 · UDP 24443, 51820',text)
+        self.assertEqual(text.count('← добавится'),1);self.assertIn('awg.example.com, UDP-порт 51820   ← добавится',text)
+
+    def test_colour_only_on_a_live_terminal(self):
+        import installer
+        class Tty(io.StringIO):
+            def isatty(self):return True
+        with patch.dict(os.environ,{'TERM':'xterm'},clear=False):
+            os.environ.pop('NO_COLOR',None);os.environ.pop('COLORTERM',None)
+            with patch.object(sys,'stdout',Tty()),patch.dict(os.environ,{'TERM':'xterm-256color'}):self.assertEqual(installer.green('ok'),'\033[38;5;115mok\033[0m')
+            with patch.object(sys,'stdout',Tty()),patch.dict(os.environ,{'COLORTERM':'truecolor'}):self.assertEqual(installer.accent('ok'),'\033[38;2;240;68;62mok\033[0m')
+            with patch.object(sys,'stdout',Tty()):self.assertEqual(installer.green('ok'),'[32mok[0m')
+            with patch.object(sys,'stdout',io.StringIO()):self.assertEqual(installer.green('ok'),'ok')
+            with patch.dict(os.environ,{'NO_COLOR':'1'}),patch.object(sys,'stdout',Tty()):self.assertEqual(installer.green('ok'),'ok')
+
+    def test_relay_panel_help_works_without_root(self):
+        import manage
+        with patch.object(sys,'argv',['relay-panel','help']),contextlib.redirect_stdout(io.StringIO()) as output:manage.main()
+        for command in ('relay-panel update','relay-panel menu','relay-panel status','relay-panel help'):self.assertIn(command,output.getvalue())
 
     def test_domain_cannot_inject_config(self):
         self.assertEqual(domain_name('TG.Example.COM.'),'tg.example.com')

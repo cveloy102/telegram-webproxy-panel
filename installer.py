@@ -26,6 +26,7 @@ from units import units, caddyfile, FIREWALL
 from panel.backend import active_users, health_url
 
 VERSION='0.6.0'
+BRAND='AutoTURN relay'
 RELAY_COMMIT='c8adb8b7c6b7fc46c12ae3acb68be9070c26a8e8'
 RELAY_SHA256='a78b48f536180143dd7005785ca397310c36ee0b132e19949a45d64f586ab549'
 MTPROXY_COMMIT='f36d8af769ffaeac36978d38c2c0f6d1104c2137'
@@ -110,7 +111,11 @@ def ask(prompt,default=None,validate=None):
     hint=f' [Enter — {default}]' if default else (' [Enter — пропустить]' if default=='' else '')
     while True:
         try:
-            with console_mode():value=input(prompt+hint+': ').strip()
+            start,reset=('\033['+colour_code('input')+'m','\033[0m') if painted() else ('','')
+            try:
+                with console_mode():value=input(prompt+hint+': '+start).strip()
+            finally:
+                if reset:sys.stdout.write(reset);sys.stdout.flush()
             # Some consoles use surrogateescape instead of raising on decode.
             # Reject those malformed bytes here before saving any user value.
             value.encode('utf-8')
@@ -120,7 +125,7 @@ def ask(prompt,default=None,validate=None):
             continue
         if not value and default is not None:value=default
         try:return validate(value) if validate else value
-        except ValueError as error:print('  '+str(error))
+        except ValueError as error:print('  '+red(str(error)))
 
 
 def yes_no(value):
@@ -137,41 +142,195 @@ def menu(prompt,choices,default=None):
     return ask(prompt,default,valid)
 
 
+def painted(stream=None):
+    stream=stream or sys.stdout
+    try:tty=stream.isatty()
+    except (AttributeError,ValueError):tty=False
+    return tty and 'NO_COLOR' not in os.environ and os.environ.get('TERM')!='dumb'
+
+
+# Terminal 2.0 (the panel's design system): warm text, one red accent, soft green and amber.
+# Each colour: exact RGB for truecolor terminals, then the nearest of 256, then the basic 16.
+PALETTE={'accent':((240,68,62),203,'31'),'ok':((140,219,173),115,'32'),'warn':((227,176,90),179,'33'),
+         'error':((240,68,62),203,'31'),'muted':((170,167,159),248,'90'),'input':((159,211,255),117,'36'),
+         'text':((232,228,217),254,'37')}
+
+
+def colour_code(name):
+    rgb,index,basic=PALETTE[name]
+    if os.environ.get('COLORTERM','').lower() in ('truecolor','24bit'):return '38;2;%d;%d;%d'%rgb
+    if '256' in os.environ.get('TERM',''):return '38;5;'+str(index)
+    return basic
+
+
+def paint(code,text,stream=None):
+    # Colour only a live terminal: logs, pipes and NO_COLOR get plain text.
+    return '\033['+code+'m'+text+'\033[0m' if painted(stream) else text
+
+
+def green(text):return paint(colour_code('ok'),text)
+def red(text,stream=None):return paint(colour_code('error'),text,stream)
+def yellow(text):return paint(colour_code('warn'),text)
+def accent(text):return paint(colour_code('accent'),text)
+def bold(text):return paint('1',text)
+def dim(text):return paint(colour_code('muted'),text)
+
+
+def heading(step,title):
+    """'Шаг 1 из 3 · Адрес': the step in the accent colour, the title in bold."""
+    print('\n'+accent(step)+(bold(' · '+title) if title else ''))
+
+
+def choose(items,default=None,prompt='Выбор'):
+    """A numbered menu, one item per line. items: (key, label) or (key, label, hint shown under it)."""
+    for item in items:
+        print('  '+bold(item[0])+'  '+item[1])
+        if len(item)>2 and item[2]:print('     '+dim(item[2]))
+    return menu(prompt,tuple(item[0] for item in items),default)
+
+
+class Cancelled(Exception):
+    """The person chose to leave before anything on the server was changed."""
+
+
+BACKUP_NOTE='''Она лежит на этом же сервере без шифрования и содержит все ключи. Нужна, чтобы откатить этот сервер к прежнему состоянию; перед каждым обновлением такая копия делается сама.
+Для переезда на другой сервер нужна зашифрованная копия .tar.gz.age: на Google Диске или здесь, в /var/lib/relay-backup/. Её делает панель («Резервные копии»), открывается она файлом relay-recovery-key.txt.'''
+
+
+MONTHS=('января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря')
+
+
+def human_date(value):
+    """'2026-12-01T10:20:30Z' -> '1 декабря 2026'; anything else -> ''."""
+    match=re.fullmatch(r'(\d{4})-(\d\d)-(\d\d)T\d\d:\d\d:\d\dZ',value or '')
+    if not match or not 1<=int(match.group(2))<=12:return ''
+    return str(int(match.group(3)))+' '+MONTHS[int(match.group(2))-1]+' '+match.group(1)
+
+
+def version_text(version,date):
+    return (version or 'версия неизвестна')+(' от '+human_date(date) if human_date(date) else '')
+
+
+def suggested_domain(prefix,domain):
+    labels=domain.split('.')
+    return prefix+'.'+'.'.join(labels[1:] if len(labels)>2 else labels)
+
+
+def flush_dns_cache():
+    # systemd-resolved remembers "not found" for a while; a retry should ask the DNS servers again.
+    with contextlib.suppress(OSError):subprocess.run(['resolvectl','flush-caches'],capture_output=True,timeout=10)
+
+
+def valid_email(value):
+    if value and not re.fullmatch(r'[A-Za-z0-9._+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}',value):
+        raise ValueError('Нужен email вида name@example.com или Enter, чтобы пропустить.')
+    return value
+
+
+COMPONENTS=(('hy2_domain','Hysteria 2','VPN для телефона и компьютера','hysteria_install'),
+            ('awg_domain','AmneziaWG 3.1','VPN, устойчивый к блокировкам','amnezia_install'),
+            ('svalka_domain','СВАЛКА','синхронизация дел и напоминаний','svalka_install'))
+# Fields a component owns: removed together when it is left out at the check step.
+OWNED={'hy2_domain':('hy2_domain','hy2_port'),'awg_domain':('awg_domain','awg_port'),'svalka_domain':('svalka_domain',)}
+
+
+def domain_rule(options,field):
+    """The same domain rules as the questions: Hysteria and СВАЛКА need names of their own."""
+    def valid(value):
+        value=domain_name(value)
+        if field=='hy2_domain' and value in (options['domain'],options.get('svalka_domain')):
+            raise ValueError('Для Hysteria нужен свой поддомен, например hy2.example.com.')
+        if field=='svalka_domain' and value in (options['domain'],options.get('hy2_domain'),options.get('awg_domain')):
+            raise ValueError('Для СВАЛКИ нужен свой поддомен, например sync.example.com.')
+        return value
+    return valid
+
+
+def wrapped(text,indent='      '):
+    import textwrap
+    return '\n'.join(textwrap.wrap(text,width=78,initial_indent=indent,subsequent_indent=indent))
+
+
+def verify_domains(options,fields,step):
+    """The check step: every domain must point to this server. A failure explains itself and offers to
+    check again, fix the domain or leave that component out, instead of ending the installer."""
+    names={'domain':'панели и прокси'}|{field:name for field,name,hint,module in COMPONENTS}
+    heading(step,'Проверка')
+    while True:
+        present=[field for field in fields if options.get(field)]
+        if not present:return
+        width=max(len(options[field]) for field in present)
+        failed=[]
+        for field in present:
+            try:
+                check_dns(options[field],options['ip'])
+                print('  '+green('✓')+' '+options[field].ljust(width)+'  '+dim('указывает на этот сервер'))
+            except RuntimeError as error:
+                failed.append(field)
+                print('  '+red('✗')+' '+options[field].ljust(width)+'  '+red('пока не готов'))
+                print(wrapped(str(error)[:1].upper()+str(error)[1:]))
+        if not failed:return
+        optional=[field for field in failed if field!='domain']
+        items=[('1','проверить снова'),('2','исправить домен')]
+        if optional and len(optional)==len(failed):
+            items.append(('3','ставить без '+', '.join(names[field] for field in optional)))
+        items.append(('0','выйти'))
+        print('\n  '+'   '.join(bold(key)+' — '+label for key,label in items))
+        choice=menu('Выбор',tuple(key for key,label in items),'1')
+        if choice=='0':raise Cancelled()
+        if choice=='2':
+            for field in failed:
+                options[field]=ask('  Домен для '+names[field]+' (сейчас '+options[field]+')',options[field],domain_rule(options,field))
+        elif choice=='3':
+            for field in optional:
+                for key in OWNED[field]:options.pop(key,None)
+                print('  '+yellow(names[field]+' не будет установлена.')+' Добавить позже: relay-panel menu → «Добавить».')
+        else:flush_dns_cache()
+        print()
+
+
 def new_options():
-    domain=ask('Адрес прокси (например tg.example.com, без https:// и пути)',validate=domain_name)
+    heading('Шаг 1 из 3','Адрес')
+    domain=ask('  Домен панели и прокси (например tg.example.com, без https://)',validate=domain_name)
     detected=public_ipv4()
     def valid_ip(value):
-        if not ipaddress.IPv4Address(value).is_global:raise ValueError('Нужен публичный IPv4 этого VPS из кабинета хостинга.')
-        return value
-    print('Сверь IP с кабинетом хостинга. Если предложенный адрес верный, просто нажми Enter.')
-    address=ask('Публичный IPv4 этого VPS',detected or None,valid_ip)
-    print('Проверяю DNS…');check_dns(domain,address)
-    title=ask('Название страницы (можно по-русски)', 'Свои люди',
-              validate=lambda value:site_options(value,'','pixel')['title'])
-    contact=ask('Telegram для кнопки связи (@username или username; пусто — без кнопки)', '',
-                validate=lambda value:site_options(title,value,'pixel')['contact'])
-    def valid_theme(value):
-        if value not in ('1','2'):raise ValueError('Введи 1 для пиксельной темы или 2 для нейтральной.')
-        return value
-    theme=ask('Тема страницы: 1 — тёмная пиксельная, 2 — нейтральная','1',valid_theme)
-    options=site_options(title,contact,'pixel' if theme=='1' else 'minimal')
-    def valid_email(value):
-        if value and not re.fullmatch(r'[A-Za-z0-9._+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}',value):
-            raise ValueError('Нужен email вида name@example.com или Enter, чтобы пропустить.')
-        return value
-    email=ask('Email для сертификата (например name@example.com; необязательно)','',valid_email)
+        try:
+            if ipaddress.IPv4Address(value).is_global:return value
+        except ValueError:pass
+        raise ValueError('Нужен публичный IPv4 этого сервера из кабинета хостинга, например 203.0.113.10.')
+    print(dim('  Ниже IP этого сервера. Сверь его с кабинетом хостинга; если совпадает, нажми Enter.'))
+    address=ask('  IP этого сервера',detected or None,valid_ip)
+    email=ask('  Email для HTTPS-сертификата (необязательно)','',valid_email)
+    # The stub page is the same for everyone; it can be edited later in /srv/relay-site/index.html.
+    options=site_options('Свои люди','','pixel')
     options.update(domain=domain,ip=address,email=email,phase='preparing')
+    heading('Шаг 2 из 3','Что поставить кроме Telegram')
     optional_protocols(options)
+    verify_domains(options,['domain']+[item[0] for item in COMPONENTS],'Шаг 3 из 3')
     return options
 
+
+def missing_components(options):
+    return [item for item in COMPONENTS if not options.get(item[0])]
+
+
 def optional_protocols(options):
-    """The same add-only dialogue for fresh installs and older panel versions."""
-    from hysteria_install import ask_options as hysteria_options
-    from amnezia_install import ask_options as amnezia_options
-    from svalka_install import ask_options as svalka_options
-    hysteria_options(sys.modules[__name__],options)
-    amnezia_options(sys.modules[__name__],options)
-    svalka_options(sys.modules[__name__],options)
+    """Pick the components to add from a numbered list, then ask only their details. Returns the added fields."""
+    missing=missing_components(options)
+    if not missing:return []
+    for number,(field,name,hint,module) in enumerate(missing,1):print('  '+bold(str(number))+'  '+name.ljust(15)+dim(hint))
+    def valid(value):
+        numbers=value.replace(',',' ').split()
+        if not all(n.isascii() and n.isdecimal() and 1<=int(n)<=len(missing) for n in numbers):
+            raise ValueError('Введи номера из списка через пробел, например 1 2, или нажми Enter.')
+        return sorted({int(n) for n in numbers})
+    picked=ask('  Номера через пробел, можно добавить и позже','',valid)
+    added=[]
+    for number in picked:
+        field,name,hint,module=missing[number-1]
+        __import__(module).ask_options(sys.modules[__name__],options)
+        added.append(field)
+    return added
 
 
 def download(url,path,checksum=None):
@@ -237,11 +396,11 @@ def public_ipv4():
 def check_dns(domain,address):
     try:
         records=socket.getaddrinfo(domain,443,type=socket.SOCK_STREAM)
-    except socket.gaierror:raise RuntimeError('Домен пока не найден. Создай A-запись с IP сервера и дождись обновления DNS.') from None
+    except socket.gaierror:raise RuntimeError('домен пока не найден. Добавь у регистратора домена запись типа A со значением '+address+' и подожди: обычно это занимает от пары минут до часа.') from None
     v4={item[4][0] for item in records if item[0]==socket.AF_INET}
     v6={item[4][0] for item in records if item[0]==socket.AF_INET6}
-    if v4!={address}:raise RuntimeError('A-запись домена должна указывать только на IP этого VPS: '+address+'. Если используешь Cloudflare, выбери DNS only (серое облако). Сейчас: '+', '.join(sorted(v4)))
-    if v6:raise RuntimeError('У домена есть AAAA-запись. Первая версия установщика работает через IPv4: убери AAAA у выбранного поддомена и повтори проверку.')
+    if v4!={address}:raise RuntimeError('домен указывает на '+(', '.join(sorted(v4)) or 'другой адрес')+', а должен только на '+address+'. Исправь запись типа A у регистратора домена. В Cloudflare выключи проксирование (серое облако, «DNS only»).')
+    if v6:raise RuntimeError('у домена есть запись AAAA (IPv6). Установщик работает только через IPv4: удали AAAA у этого домена и проверь снова.')
 
 
 def check_udp_port(port):
@@ -262,7 +421,8 @@ def check_tcp_port(port):
             if error.errno in (97,99):continue
             raise RuntimeError(f'Порт {port} уже занят. Нужен чистый VPS; чужие службы не будут остановлены.') from None
 
-def preflight(existing):
+def preflight(existing,clean=True):
+    """System requirements; with clean=True a fresh server must also have no foreign configuration or busy ports."""
     if os.name!='posix' or os.geteuid()!=0:raise RuntimeError('Запусти в консоли VPS под root: сначала sudo -i, затем команду установки.')
     release=dict(line.split('=',1) for line in P('/etc/os-release').read_text().splitlines() if '=' in line)
     if release.get('ID','').strip('"')!='ubuntu' or release.get('VERSION_ID','').strip('"')!='24.04':raise RuntimeError('Эта версия поддерживает только Ubuntu 24.04 LTS. Нужен отдельный чистый VPS.')
@@ -271,7 +431,7 @@ def preflight(existing):
     if shutil.disk_usage('/').free<2*1024**3:raise RuntimeError('Для сборки нужно хотя бы 2 ГБ свободного места.')
     total=int(re.search(r'MemTotal:\s+(\d+)',P('/proc/meminfo').read_text()).group(1))
     if total<900000:raise RuntimeError('Нужно минимум 1 ГБ RAM; рекомендуется 2 ГБ.')
-    if not existing:
+    if not existing and clean:
         if P('/etc/relay-cascade/exit.json').exists():raise RuntimeError('Этот VPS уже настроен как выходной узел. Основная панель ставится на другой сервер.')
         for path in ('/etc/caddy/Caddyfile','/etc/tproxy-server','/etc/mtproxy','/opt/MTProxy','/var/lib/relay-panel'):
             if P(path).exists():raise RuntimeError('Найдена существующая конфигурация '+path+'. Установщик предназначен для чистого VPS и не будет её перезаписывать.')
@@ -279,7 +439,6 @@ def preflight(existing):
             check_tcp_port(port)
 
 def packages():
-    print('Устанавливаю системные пакеты. Подробности: '+str(LOG))
     env={**os.environ,'DEBIAN_FRONTEND':'noninteractive'}
     run('apt-get','update',env=env)
     run('apt-get','-o','Dpkg::Options::=--force-confold','install','-y','--no-install-recommends','ca-certificates','curl','build-essential','golang-go','libssl-dev','zlib1g-dev','nftables','kmod','iproute2','wireguard-tools','conntrack','patch','caddy','python3-flask','python3-qrcode','python3-pil','gunicorn','python3-yaml','age','rclone',env=env)
@@ -291,7 +450,6 @@ def users():
         except KeyError:run('useradd','--system','--home-dir',home,'--shell','/usr/sbin/nologin',name)
 
 def build(source,work):
-    print('Собираю официальный релей и MTProxy. Это может занять несколько минут…')
     archive=work/'relay.tar.gz';download(f'https://codeload.github.com/telegramdesktop/tproxy-server/tar.gz/{RELAY_COMMIT}',archive,RELAY_SHA256)
     relay=extract(archive,work/'relay')
     run('patch','--batch','--forward','-p1','-i',str(source/'relay/accounting.patch'),cwd=relay)
@@ -442,24 +600,121 @@ def health(domain,public=True):
         except (OSError,AssertionError):time.sleep(1)
     else:raise RuntimeError('Службы не стали готовы. Выполни relay-panel status; журнал: '+str(LOG))
     if public:
-        print('Получаю HTTPS-сертификат и проверяю доступность сайта…')
         for _ in range(24):
             try:
                 with urllib.request.urlopen('https://'+domain+'/control/',timeout=6) as result:
                     if result.status==200:return
             except OSError:pass
             time.sleep(2)
-        raise RuntimeError('Службы запущены, но HTTPS пока недоступен. Проверь DNS и входящие TCP 80/443 у хостера. После исправления повтори установку → «Проверить». Ключи сохранены.')
+        raise RuntimeError('Службы запущены, но сайт по HTTPS пока не открывается. Проверь, что домен указывает на этот сервер и у хостера открыты входящие TCP 80 и 443. Потом запусти relay-panel menu и выбери «Проверить». Ключи сохранены.')
+
+class Steps:
+    """Numbered progress lines; a finished step gets a check mark and its duration."""
+    def __init__(self,names):self.names=list(names);self.index=0;self.started=None
+    def next(self):
+        self.done();self.index+=1;self.started=time.monotonic()
+        print('\n'+accent('['+str(self.index)+'/'+str(len(self.names))+']')+' '+bold(self.names[self.index-1]+'…'),flush=True)
+    def done(self):
+        if self.started is None:return
+        seconds=int(time.monotonic()-self.started);self.started=None
+        print('  '+green('✓ готово')+' за '+(str(seconds//60)+' мин '+str(seconds%60)+' с' if seconds>=60 else str(seconds)+' с'),flush=True)
+
+
+def component_names(options):
+    return [name for field,name,hint,module in COMPONENTS if options.get(field)]
+
+
+def joined(names):
+    return names[0] if len(names)==1 else ', '.join(names[:-1])+' и '+names[-1]
+
+
+def summary(options,existing=None):
+    """Everything that will be on the server, with the ports the hosting firewall must let through."""
+    rows=[('Панель','https://'+options['domain']+'/control/',None),('Telegram WEB',options['domain'],None)]
+    if options.get('hy2_domain'):rows.append(('Hysteria 2',options['hy2_domain']+', UDP-порт '+str(options['hy2_port']),'hy2_domain'))
+    if options.get('awg_domain'):rows.append(('AmneziaWG',options['awg_domain']+', UDP-порт '+str(options['awg_port']),'awg_domain'))
+    if options.get('svalka_domain'):rows.append(('СВАЛКА',options['svalka_domain'],'svalka_domain'))
+    for label,value,field in rows:
+        added=existing is not None and field and not existing.get(field)
+        print('  '+dim(label.ljust(14))+value+(yellow('   ← добавится') if added else ''))
+    udp=[str(options[key]) for key in ('hy2_port','awg_port') if options.get(key)]
+    print('\n  У хостера должны быть открыты входящие: TCP 80, 443'+(' · UDP '+', '.join(udp) if udp else ''))
+
+
+def fresh_menu(guards,args):
+    """Returns True to install; False when the person left or another mode already ran."""
+    while True:
+        print(bold('Панель на этом сервере не установлена. Что делаем?')+'\n')
+        choice=choose([('1','Установить панель на этот сервер'),
+                       ('2','Перенести сюда панель со старого сервера','нужны архив .tar.gz.age с Google Диска и файл relay-recovery-key.txt'),
+                       ('9','Особые режимы','выходной узел каскада, туннель до установки'),
+                       ('0','Выйти')],'1')
+        if choice=='0':return False
+        if choice=='1':return True
+        if choice=='2':
+            guards.close()
+            from recovery_wizard import run_wizard
+            run_wizard(args.source.resolve(),args.revision,setup=sys.modules[__name__]);return False
+        print('\n'+bold('Особые режимы')+'\n')
+        special=choose([('1','Выходной узел каскада','зарубежный сервер без панели, через него выходит трафик основного сервера'),
+                        ('2','Подготовить туннель до установки','если с этого сервера не открывается Telegram; потом обычная установка'),
+                        ('0','Назад')],'0')
+        if special=='0':print();continue
+        guards.close()
+        if special=='1':
+            from cascade_install import install_exit
+            install_exit(sys.modules[__name__],args.source.resolve())
+        else:
+            from cascade_install import prepare_entry
+            prepare_entry(sys.modules[__name__])
+        return False
+
+
+def update_state(existing,args):
+    """'same', 'newer' or 'unknown' (a local run has no published revision to compare)."""
+    if args.revision in ('','local'):return 'unknown'
+    return 'same' if existing.get('revision')==args.revision else 'newer'
+
+
+def print_versions(existing,args,note=''):
+    print('Сервер:      '+existing['domain'])
+    print('Установлено: '+version_text(existing.get('version'),existing.get('revision_date')))
+    print('Доступно:    '+version_text(VERSION,args.revision_date)+note)
+
+
+def version_note(state):
+    return {'same':green(' · это последняя версия'),'newer':yellow(' · есть обновление')}.get(state,'')
+
+
+def existing_menu(existing,args):
+    state=update_state(existing,args)
+    phase=existing.get('phase')
+    print_versions(existing,args,version_note(state))
+    if phase=='https-pending':print(yellow('Установка почти закончена: осталось, чтобы заработал HTTPS. Выбери «Проверить».'))
+    elif phase!='complete':print(yellow('Прошлая установка не закончилась. Выбери «Продолжить установку».'))
+    print()
+    first='Продолжить установку' if phase not in ('complete','https-pending') else 'Переустановить эту же версию' if state=='same' else 'Обновить'
+    items=[('1',first,'ключи, пароль и статистика сохранятся'),('2','Проверить, что всё работает'),
+           ('3','Сделать копию для отката на этом сервере','без шифрования, для переезда не подходит')]
+    missing=missing_components(existing)
+    if missing:items.append(('4','Добавить: '+', '.join(item[1] for item in missing)))
+    items.append(('0','Выйти'))
+    default='2' if phase=='https-pending' or (state=='same' and phase=='complete') else '1'
+    return choose(items,default)
+
 
 def main():
-    parser=argparse.ArgumentParser(description='Telegram WEB Proxy + панель: интерактивная установка')
+    parser=argparse.ArgumentParser(description=BRAND+': установка, обновление и обслуживание')
     parser.add_argument('--source',type=P,default=P(__file__).resolve().parent)
     parser.add_argument('--revision',default='local')
+    parser.add_argument('--revision-date',default='',help='Дата публикации этой версии (ISO 8601, UTC)')
     modes=parser.add_mutually_exclusive_group()
+    modes.add_argument('--update',action='store_true',help='Сразу обновить установленную панель, без меню')
     modes.add_argument('--recover',action='store_true',help='Открыть мастер восстановления из зашифрованной копии')
     modes.add_argument('--exit-node',action='store_true',help='Установить только зарубежный выходной узел каскада')
     modes.add_argument('--prepare-cascade',action='store_true',help='Подготовить туннель до установки, если Telegram недоступен из RU')
     args=parser.parse_args()
+    if not human_date(args.revision_date):args.revision_date=''
     os.umask(0o077)
     if args.prepare_cascade:
         from cascade_install import prepare_entry
@@ -471,51 +726,71 @@ def main():
     from recovery_wizard import pending, run_wizard
     if args.recover or pending():
         run_wizard(args.source.resolve(),args.revision,setup=sys.modules[__name__]);return
-    preflight(existing)
+    if args.update and not existing:raise RuntimeError('На этом сервере панель ещё не установлена. Для установки запусти команду из README.')
+    # A busy server may still become a cascade exit or a recovery target: the clean-server
+    # check belongs to the panel installation itself, after the person chose it.
+    preflight(existing,clean=False)
     sys.path.insert(0,str(P(__file__).parent/'panel'))
     from migration_state import blocked, mutation
-    if blocked():raise RuntimeError('Сервер остановлен для переноса. Обновление не запустит службы. Сначала проверь relay-panel migration status; для возврата используй migration resume.')
+    if blocked():raise RuntimeError('Сервер остановлен для переезда, поэтому обновление не запустится. Вернуть его в работу: relay-panel migration resume. Состояние: relay-panel migration status.')
     with contextlib.ExitStack() as guards:
         guards.enter_context(mutation())
         import fcntl
         lock=guards.enter_context(open_install_lock())
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except BlockingIOError:raise RuntimeError('Другой установщик уже работает.') from None
-        print('\nTelegram WEB Proxy + Relay Panel · '+VERSION+'\n')
+        except BlockingIOError:raise RuntimeError('Установщик уже запущен в другом окне. Дождись, пока он закончит.') from None
+        print('\n'+bold('AutoTURN')+accent(' relay')+dim(' · установщик · '+version_text(VERSION,args.revision_date))+'\n')
+        mode='install'
         if existing:
-            print('Найдена установка для '+existing['domain']+'. Ключи и пароль будут сохранены.')
-            choice=menu('1 — проверить, 2 — резервная копия, 3 — обновить / продолжить установку, 0 — выход',('0','1','2','3'),'1')
+            if args.update:
+                print_versions(existing,args,version_note(update_state(existing,args)))
+                if update_state(existing,args)=='same' and existing.get('phase')=='complete':
+                    print('\n'+green('Уже установлена последняя версия, обновлять нечего.')+' Переустановить её: relay-panel menu → 1.');return
+                choice='1'
+            else:choice=existing_menu(existing,args)
             if choice=='0':return
             from manage import backup,show_access
-            if choice=='2':print('Резервная копия: '+str(backup()));return
-            if choice=='1':
-                health(existing['domain']);existing['phase']='complete';json_write(STATE,existing,mode=0o600);show_access();return
-            if choice!='3':raise RuntimeError('Неизвестный пункт меню.')
-            options=dict(existing)
-            optional_protocols(options)
-        else:
-            choice=menu('1 — новая установка на RU / обычный сервер, 2 — восстановить из резервной копии, 3 — выходной узел каскада (зарубежный VPS), 0 — выход',('0','1','2','3'),'1')
-            if choice=='0':return
             if choice=='3':
-                guards.close()
-                from cascade_install import install_exit
-                install_exit(sys.modules[__name__],args.source.resolve());return
+                path=backup()
+                print('\n'+green('✓ Копия для отката сохранена: ')+str(path))
+                print(BACKUP_NOTE)
+                return
             if choice=='2':
-                guards.close()
-                run_wizard(args.source.resolve(),args.revision,setup=sys.modules[__name__]);return
-            if choice!='1':raise RuntimeError('Неизвестный пункт меню.')
+                print('Проверяю службы и HTTPS…')
+                health(existing['domain']);existing['phase']='complete';json_write(STATE,existing,mode=0o600)
+                print(green('✓ Службы работают, панель открывается по HTTPS.')+'\n');show_access();return
+            options=dict(existing)
+            if choice=='4':
+                mode='add'
+                heading('Шаг 1 из 2','Что добавить')
+                added=optional_protocols(options)
+                if added:verify_domains(options,added,'Шаг 2 из 2')
+                if not any(options.get(field) for field in added):print('Ничего не добавлено.');return
+            else:mode='update'
+        else:
+            if not fresh_menu(guards,args):return
+            preflight(None)
             options=new_options()
-        print('\nПрокси: '+options['domain']+'\nПанель: https://'+options['domain']+'/control/')
-        print('Будут установлены MTProxy, релей, Caddy, панель и автозапуск. Настройка займёт несколько минут.')
-        if ask('Начать? да / нет','нет',yes_no)!='да':print('Отменено.');return
+        print('\n'+bold({'install':'Всё готово к установке','update':'Всё готово к обновлению','add':'Всё готово к добавлению'}[mode])+'\n')
+        summary(options,existing)
+        if existing:print('  Ключи, пароль, 2FA и статистика сохранятся. Перед обновлением делается копия; если что-то пойдёт не так, прежняя версия вернётся сама.')
+        if mode=='add' and update_state(existing,args)=='newer':print('  Заодно панель обновится до версии '+version_text(VERSION,args.revision_date)+'.')
+        print('  Это займёт несколько минут. Не закрывай консоль до конца.')
+        if ask('\nНачать? да / нет','нет',yes_no)!='да':print('Отменено. На сервере ничего не изменено.');return
         directory('/etc/relay-panel',mode=0o700)
         if not existing:json_write(STATE,options,mode=0o600)
-        packages();users()
+        names=['Устанавливаю системные пакеты','Собираю Telegram-прокси и проверяю его тестами']
+        if existing:names.append('Сохраняю копию для отката')
+        names+=['Настраиваю '+joined(['панель']+component_names(options)),'Запускаю службы','Проверяю HTTPS-сертификат и сайт']
+        steps=Steps(names)
+        print(dim('Подробный журнал: '+str(LOG)))
+        steps.next();packages();users()
         with tempfile.TemporaryDirectory(prefix='relay-panel-build-',dir='/var/tmp') as folder:
-            work=P(folder);candidate,mtproxy=build(args.source.resolve(),work)
+            steps.next();work=P(folder);candidate,mtproxy=build(args.source.resolve(),work)
             # Keep the previous config, binary and source tree before any activation change.
             snapshot=None
             if existing:
+                steps.next()
                 run('systemctl','stop','relay-panel','relay-helper')
                 from manage import backup
                 try:snapshot=backup(include_programs=True)
@@ -523,25 +798,27 @@ def main():
                     # A full disk or unreadable backup must not leave the old UI down.
                     run('systemctl','restart','relay-helper','relay-panel')
                     raise
-                print('Резервная копия: '+str(snapshot))
+                print('  Копия: '+str(snapshot))
             try:
                 # The rollback archive must contain the previous protocol selection.
                 json_write(STATE,options,mode=0o600)
-                install_files(args.source.resolve(),options,work,candidate,mtproxy)
-                activate()
+                steps.next();install_files(args.source.resolve(),options,work,candidate,mtproxy)
+                steps.next();activate()
                 health(options['domain'],public=False)
             except (Exception,KeyboardInterrupt):
                 # Before the rollback restarts Caddy: the restored Caddyfile defines these sites itself.
                 forget_preserved()
                 if snapshot:
+                    print('\n'+red('Не получилось.')+' Возвращаю предыдущую версию…',flush=True)
                     from manage import restore_internal
                     restore_internal(snapshot)
-                    print('Предыдущая версия восстановлена.')
+                    print(green('Предыдущая версия восстановлена, всё работает как до обновления.'))
                 else:
                     subprocess.run(['systemctl','stop',*SERVICES],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                 raise
-        options.update(version=VERSION,revision=args.revision,phase='https-pending');json_write(STATE,options,mode=0o600)
-        health(options['domain'])
+        options.update(version=VERSION,revision=args.revision,revision_date=args.revision_date,phase='https-pending');json_write(STATE,options,mode=0o600)
+        steps.next();health(options['domain'])
+        steps.done()
         options['phase']='complete';json_write(STATE,options,mode=0o600)
         try:
             # Only after a fully successful update: older rollback copies and releases are no longer needed.
@@ -549,10 +826,11 @@ def main():
             prune_releases();prune_backups()
         except OSError:pass
         from manage import show_access
-        print('\nГОТОВО. Прокси и панель установлены.\n');show_access()
+        print('\n'+green('Готово. '+('Панель установлена.' if mode=='install' else 'Обновление установлено.'))+'\n');show_access()
 
 if __name__=='__main__':
     try:main()
+    except Cancelled:print('\nОтменено. На сервере ничего не изменено.')
     except (RuntimeError,OSError,ValueError) as error:
-        print('\nОШИБКА: '+str(error),file=sys.stderr);sys.exit(1)
+        print('\n'+red('Ошибка:',sys.stderr)+' '+str(error),file=sys.stderr);sys.exit(1)
     except KeyboardInterrupt:print('\nПрервано. Повтори ту же команду установки: сохранённые ключи и прогресс восстановления останутся на VPS.',file=sys.stderr);sys.exit(130)

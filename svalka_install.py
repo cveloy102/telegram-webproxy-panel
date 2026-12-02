@@ -29,15 +29,16 @@ def suggested_domain(domain):
 
 
 def ask_options(setup,options):
+    """Details of an addition the person already chose; the choice itself is the installer's component list."""
     if options.get('svalka_domain'):return
-    if setup.ask('Установить сервер синхронизации СВАЛКИ (дела и напоминания: телефон ↔ компьютер)? да / нет','нет',setup.yes_no)!='да':return
+    print('\n  '+setup.bold('СВАЛКА'))
     taken={options.get('domain'),options.get('hy2_domain'),options.get('awg_domain')}
     def host(value):
         value=setup.domain_name(value)
         if value in taken:raise ValueError('Для СВАЛКИ нужен свой поддомен, например sync.example.com.')
         return value
-    domain=setup.ask('Домен сервера СВАЛКИ (без https:// и пути)',suggested_domain(options['domain']),host)
-    setup.check_dns(domain,options['ip'])
+    prompt='  Домен сервера СВАЛКИ (без https://)'
+    domain=setup.ask(prompt,suggested_domain(options['domain']),host)
     options.update(svalka_domain=domain)
 
 
@@ -140,6 +141,7 @@ def install(setup,options,work,source):
     for folder in ('pb_hooks','pb_migrations'):
         target=ROOT/folder;setup.directory(target,mode=0o755)
         for item in sorted((Path(source)/'svalka'/folder).glob('*.js')):setup.write(target/item.name,item.read_text(encoding='utf-8'))
+    print('  · СВАЛКА: скачиваю сервер синхронизации…',flush=True)
     archive=work/'pocketbase.zip'
     setup.download('https://github.com/pocketbase/pocketbase/releases/download/v'+VERSION+'/pocketbase_'+VERSION+'_linux_amd64.zip',archive,SHA256)
     with zipfile.ZipFile(archive) as bundle:binary=bundle.read('pocketbase')
