@@ -10,7 +10,7 @@ from migration_state import ROOT, boot_id
 from backend import health_url
 
 SERVICES = ('relay-refresh.timer', 'relay-refresh.service', 'relay-awg', 'amneziawg-server', 'hysteria-server',
-            'relay-hy2', 'tproxy-server', 'mtproxy', 'relay-cascade', 'svalka-sync')
+            'relay-hy2', 'relay-qwdtt', 'qwdtt-server', 'tproxy-server', 'mtproxy', 'relay-cascade', 'svalka-sync')
 
 
 class Migration:
@@ -173,7 +173,7 @@ class Migration:
         previous = self.data['previous'] if 'previous' in self.data else self.inventory()
         self.root.joinpath('blocked').unlink(missing_ok=True)
         # State continues to reject mutations until all requested services start.
-        for name in ('relay-cascade', 'mtproxy', 'tproxy-server', 'relay-hy2', 'hysteria-server', 'amneziawg-server', 'relay-awg', 'relay-refresh.timer', 'svalka-sync'):
+        for name in ('relay-cascade', 'mtproxy', 'tproxy-server', 'relay-hy2', 'hysteria-server', 'amneziawg-server', 'relay-awg', 'qwdtt-server', 'relay-qwdtt', 'relay-refresh.timer', 'svalka-sync'):
             if previous.get(name):
                 self.systemctl('start', name)
                 if self.systemctl('is-active', name, check=False).returncode:
@@ -202,6 +202,12 @@ class Migration:
                 try:helper({'op':'migration_ready'});break
                 except (OSError,ValueError):time.sleep(.5)
             else:raise ValueError('AmneziaWG не стала готова после запуска')
+        if previous.get('relay-qwdtt'):
+            from qwdtt_routes import helper
+            for attempt in range(30):
+                try:helper({'op':'migration_ready'});break
+                except (OSError,ValueError):time.sleep(.5)
+            else:raise ValueError('qWDTT не стал готов после запуска')
         with self.lock:
             self.data.update(phase='running', step='Работа возобновлена', error='')
             self.data.pop('previous', None)

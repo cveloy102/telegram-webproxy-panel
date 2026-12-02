@@ -21,7 +21,7 @@ P=pathlib.Path
 DATA=P('/var/lib/relay-panel')
 ROOT=P('/etc/relay-panel')
 BACKUPS=P('/var/backups/relay-panel')
-NAMES=['relay-awg','amneziawg-server','relay-backup','relay-hy2','hysteria-server','relay-panel','relay-helper','tproxy-server','mtproxy','relay-refresh.timer','relay-cascade','svalka-sync']
+NAMES=['relay-awg','amneziawg-server','relay-qwdtt','qwdtt-server','relay-backup','relay-hy2','hysteria-server','relay-panel','relay-helper','tproxy-server','mtproxy','relay-refresh.timer','relay-cascade','svalka-sync']
 
 def owner_exists():
     path=DATA/'panel.sqlite3'
@@ -101,6 +101,7 @@ def backup(include_programs=False):
         paths+=['/etc/systemd/system/relay-cascade-engine.service','/etc/systemd/system/relay-cascade.service.d/awg-transport.conf','/etc/tmpfiles.d/relay-cascade-awg.conf']
         paths += ['/etc/systemd/system/'+name+'.service.d/cascade.conf' for name in ('mtproxy','hysteria-server','amneziawg-server')]
         paths+=['/etc/modules-load.d/relay-conntrack.conf','/etc/sysctl.d/90-relay-conntrack.conf']
+        paths+=['/var/lib/relay-qwdtt','/etc/systemd/system/relay-qwdtt.service','/etc/systemd/system/qwdtt-server.service','/etc/sysctl.d/82-relay-qwdtt.conf','/usr/local/bin/wdtt-server']
         if include_programs:
             paths+=['/opt/relay-panel','/opt/MTProxy','/usr/local/bin/tproxy-server','/opt/svalka-sync/pocketbase']
         from units import units
@@ -179,7 +180,7 @@ def restore_internal(path):
             subprocess.run(['nft','delete','table','inet','relay_cascade'],capture_output=True)
         for item in members:
             if item.name.startswith('/') or '..' in P(item.name).parts:raise RuntimeError('Небезопасный путь в резервной копии.')
-        binaries={'usr/local/bin/amneziawg-go','usr/local/bin/awg','usr/local/bin/hysteria','usr/local/bin/tproxy-server','opt/svalka-sync/pocketbase'}
+        binaries={'usr/local/bin/amneziawg-go','usr/local/bin/awg','usr/local/bin/hysteria','usr/local/bin/tproxy-server','opt/svalka-sync/pocketbase','usr/local/bin/wdtt-server'}
         ordinary=[]
         for item in members:
             if item.name not in binaries or not item.isfile():
@@ -214,11 +215,13 @@ def restore_internal(path):
     selected=['relay-backup']
     if not blocked() and state.get('hy2_domain'):selected+=['relay-hy2','hysteria-server']
     if not blocked() and state.get('awg_domain'):selected+=['amneziawg-server','relay-awg']
+    if not blocked() and state.get('qwdtt_domain'):selected+=['qwdtt-server','relay-qwdtt']
     # СВАЛКА may predate the panel (standalone install): its data is never quarantined on rollback.
     if state.get('svalka_domain') or P('/opt/svalka-sync/pb_data').exists():selected+=['svalka-sync']
     for field,services,paths in (
         ('hy2_domain',('relay-hy2','hysteria-server'),('/var/lib/relay-hy2','/etc/hysteria','/var/lib/hysteria')),
-        ('awg_domain',('relay-awg','amneziawg-server'),('/var/lib/relay-awg',))):
+        ('awg_domain',('relay-awg','amneziawg-server'),('/var/lib/relay-awg',)),
+        ('qwdtt_domain',('relay-qwdtt','qwdtt-server'),('/var/lib/relay-qwdtt',))):
         if state.get(field):continue
         subprocess.run(['systemctl','disable',*services],capture_output=True)
         for name in services:P('/etc/systemd/system/'+name+'.service').unlink(missing_ok=True)
@@ -227,6 +230,10 @@ def restore_internal(path):
             if previous.exists() and previous.read_text().strip() in ('0','1'):
                 subprocess.run(['sysctl','-w','net.ipv4.ip_forward='+previous.read_text().strip()],check=True,capture_output=True)
             for name in ('/etc/sysctl.d/80-relay-awg.conf','/etc/tmpfiles.d/relay-awg.conf'):P(name).unlink(missing_ok=True)
+        if field=='qwdtt_domain':
+            subprocess.run(['systemctl','stop',*services],capture_output=True)
+            for table in ('relay_qwdtt','relay_qwdtt_routing'):subprocess.run(['nft','delete','table','inet',table],capture_output=True)
+            P('/etc/sysctl.d/82-relay-qwdtt.conf').unlink(missing_ok=True)
         # Retain failed-addition secrets privately, outside the portable backup
         # inventory. Neither reboot nor later recovery may re-enable that protocol.
         present=[P(path) for path in paths if P(path).exists()]

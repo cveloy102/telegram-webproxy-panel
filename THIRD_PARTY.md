@@ -20,3 +20,5 @@ Service definitions in `units.py` are project-specific. The accounting patch is 
 Telegram is a trademark of its respective owner. This independent project does not imply affiliation or endorsement.
 
 AmneziaWG 3.1 uses the official [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go) (MIT) and [amneziawg-tools](https://github.com/amnezia-vpn/amneziawg-tools) (GPL-2.0). Both source archives and the Go toolchain are pinned by SHA-256 in `amnezia_install.py`. Their licenses remain available in the upstream source trees; project code does not incorporate these implementations.
+
+qWDTT (optional) is built from [SpaceNeuroX/proxy-turn-vk-android](https://github.com/SpaceNeuroX/proxy-turn-vk-android) (GNU GPL v3) at the commit pinned by SHA-256 in `qwdtt_install.py`, with the same Go toolchain as AmneziaWG. The installer replaces one upstream file (`server/optimization.go`) so the server keeps the host TCP settings; the server runs as a separate program and project code does not incorporate it. Its license remains available in the upstream source tree.

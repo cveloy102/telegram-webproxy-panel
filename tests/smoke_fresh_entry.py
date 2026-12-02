@@ -12,9 +12,9 @@ import installer as setup
 import hysteria_install
 from helper import Controller as Telegram
 
-mode=sys.argv[1];assert mode in ('none','hysteria','amnezia','both','svalka')
+mode=sys.argv[1];assert mode in ('none','hysteria','amnezia','both','svalka','qwdtt')
 assert not setup.STATE.exists(),'Fresh installation requires a fresh CI runner'
-want_hy=mode in ('hysteria','both');want_awg=mode in ('amnezia','both');want_svalka=mode=='svalka'
+want_hy=mode in ('hysteria','both');want_awg=mode in ('amnezia','both');want_svalka=mode=='svalka';want_qwdtt=mode=='qwdtt'
 caddyfile=setup.caddyfile;health=setup.health;hy_activate=hysteria_install.activate
 
 
@@ -37,11 +37,12 @@ def local_hysteria(context,options,standby=False):
     hy_activate(context,options,standby=standby)
 
 
-# Menu, domain, IP, email, then the component numbers (1 Hysteria, 2 AmneziaWG, 3 СВАЛКА) and their details.
+# Menu, domain, IP, email, then the component numbers (1 Hysteria, 2 AmneziaWG, 3 qWDTT, 4 СВАЛКА) and their details.
 answers=['1','relay.example.com','','']
-answers+=[' '.join(number for number,wanted in (('1',want_hy),('2',want_awg),('3',want_svalka)) if wanted)]
+answers+=[' '.join(number for number,wanted in (('1',want_hy),('2',want_awg),('3',want_qwdtt),('4',want_svalka)) if wanted)]
 answers+=['hy2.example.com','24443'] if want_hy else []
 answers+=['vpn.example.com','51820'] if want_awg else []
+answers+=['qwdtt.example.com','56000'] if want_qwdtt else []
 answers+=['sync.example.com'] if want_svalka else []
 answers+=['да']
 with patch.object(sys,'argv',['installer.py','--source',str(ROOT),'--revision','fresh-'+mode]),\
@@ -81,7 +82,32 @@ if want_svalka:
     assert {r['label'] for r in live['rateLimits']['rules']}=={'*:auth','users:create'}
     metadata=build_tar(io.BytesIO(),layout())
     assert 'svalka/data.db' in metadata['files'] and metadata['svalka'] and metadata['svalka_domain']=='sync.example.com'
-for service,expected in (('hysteria-server',want_hy),('relay-hy2',want_hy),('amneziawg-server',want_awg),('relay-awg',want_awg),('svalka-sync',want_svalka)):
+assert bool(state.get('qwdtt_domain'))==want_qwdtt
+if want_qwdtt:
+    # Real wdtt-server built from the pinned sources: profiles go through the root controller and its admin API.
+    import io,urllib.parse
+    from qwdtt_routes import helper as qwdtt
+    from backup_archive import build_tar,layout
+    created=qwdtt({'op':'create','name':'Fresh qWDTT friend','hash':'https://vk.com/call/join/AbCdEfGh12345678','days':30,'devices':1})['profile']
+    assert created['label']=='Fresh qWDTT friend' and created['bound_devices']==0
+    uri=qwdtt({'op':'export','id':created['id']})['uri']
+    query=urllib.parse.parse_qs(urllib.parse.urlsplit(uri).query)
+    assert uri.startswith('qwdtt://config?') and query['peer']==['qwdtt.example.com:56000'] and query['hashes']==['AbCdEfGh12345678']
+    assert qwdtt({'op':'deactivate','id':created['id']})['profile']['is_deactivated'] is True
+    assert qwdtt({'op':'activate','id':created['id']})['profile']['is_deactivated'] is False
+    state_now=qwdtt({'op':'status'})
+    assert state_now['online'] and [p['label'] for p in state_now['profiles']]==['Fresh qWDTT friend']
+    assert state_now['routing']['mode']=='cascade' and state_now['routing']['cascade_configured'] is False
+    assert qwdtt({'op':'routing','routing':'ru_split'})['mode']=='ru_split'
+    tables=subprocess.run(['nft','list','tables'],capture_output=True,text=True,check=True).stdout
+    assert 'table inet relay_qwdtt\n' in tables and 'table inet relay_qwdtt_routing\n' in tables
+    listening=subprocess.run(['ss','-H','-lnu'],capture_output=True,text=True,check=True).stdout
+    assert ':56000 ' in listening and ':56001 ' in listening
+    metadata=build_tar(io.BytesIO(),layout())
+    assert metadata['qwdtt'] and metadata['qwdtt_domain']=='qwdtt.example.com' and 'qwdtt/wdtt/passwords.json' in metadata['files']
+    try:qwdtt({'op':'delete','id':created['id'],'confirm_name':'wrong'});raise AssertionError('delete without the exact name')
+    except ValueError:pass
+for service,expected in (('hysteria-server',want_hy),('relay-hy2',want_hy),('amneziawg-server',want_awg),('relay-awg',want_awg),('qwdtt-server',want_qwdtt),('relay-qwdtt',want_qwdtt),('svalka-sync',want_svalka)):
     assert (subprocess.run(['systemctl','is-active','--quiet',service]).returncode==0)==expected,service
 # Exercise existing-installation check, backup, invalid entry and exit through main.
 for answer in (['2'],['3'],['invalid','0']):

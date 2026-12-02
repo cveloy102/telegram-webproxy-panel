@@ -52,11 +52,14 @@ def restore_files(files,paths):
     if paths.get('cascade'):
         for name in ('state.json','private.key','public.key','transport.json'):
             mappings.append(('cascade/'+name,paths['cascade']/name,'root','root',0o600))
+    if paths.get('qwdtt') and (files/'qwdtt/settings.json').exists():
+        from backup_archive import QWDTT_FILES
+        for name in QWDTT_FILES:mappings.append(('qwdtt/'+name,paths['qwdtt']/name,'root','root',0o600))
     for name,target,user,group,mode in mappings:
         source=files/name
         if not source.exists():continue
         target.parent.mkdir(parents=True,exist_ok=True)
-        if name.startswith('cascade/'):target.parent.chmod(0o700)
+        if name.startswith(('cascade/','qwdtt/')):target.parent.chmod(0o700)
         for suffix in ('-wal','-shm','-journal'):
             if target.name.endswith(('.sqlite3','.db')):Path(str(target)+suffix).unlink(missing_ok=True)
         pending=target.with_name(target.name+'.restore');shutil.copyfile(source,pending);shutil.chown(pending,user,group);pending.chmod(mode);pending.replace(target)
@@ -88,6 +91,20 @@ def validate_svalka(manifest,current):
     if manifest.get('svalka') and manifest.get('svalka_domain') and current['svalka_domain']!=manifest['svalka_domain']:
         raise ValueError('Сначала установи СВАЛКУ с прежним доменом из копии: '+manifest['svalka_domain']+'. Иначе приложения её не найдут.')
 
+def validate_qwdtt(manifest,current):
+    # Like СВАЛКА: a copy without qWDTT may go onto a server with it (it starts empty), not the other way round.
+    if manifest.get('qwdtt') and current.get('qwdtt_domain')!=manifest.get('qwdtt_domain'):
+        raise ValueError('В копии есть qWDTT. Сначала установи панель с qWDTT на прежнем домене: '+str(manifest.get('qwdtt_domain'))+'. Иначе ссылки подключения не заработают.')
+
+def restore_qwdtt_units():
+    """The restored port may differ from this install's answer: services follow the copy, like Hysteria."""
+    import installer,qwdtt_install
+    settings=json.loads((qwdtt_install.ROOT/'settings.json').read_text())
+    installer.write(qwdtt_install.ROOT/'guard.nft',qwdtt_install.guard(settings['port']),mode=0o600)
+    for name,body in qwdtt_install.units(settings['port']).items():installer.write('/etc/systemd/system/'+name,body)
+    subprocess.run(['systemctl','daemon-reload'],check=True)
+    return settings['port']
+
 def new_svalka_instance(database):
     """Apps compare all their records with the server once, so edits newer than this copy come back."""
     import secrets
@@ -113,17 +130,20 @@ def restore_main(argv=None, *, confirmed=False):
         print('Дата копии (Unix):',manifest['created']);print('Telegram:',domain);print('Hysteria:',hy2 or 'нет')
         print('AmneziaWG:',awg or 'нет')
         print('СВАЛКА:',manifest.get('svalka_domain') or ('есть' if manifest.get('svalka') else 'нет'))
+        print('qWDTT:',manifest.get('qwdtt_domain') or 'нет')
         if args.inspect:print('Копия расшифрована, манифест и базы проверены. Данные сервера не изменены.');return
         current=json.loads(Path('/etc/relay-panel/install.json').read_text())
         validate_target(manifest,current)
         validate_svalka(manifest,current)
+        validate_qwdtt(manifest,current)
+        qwdtt=bool(manifest.get('qwdtt'))
         svalka=bool(manifest.get('svalka'))
         caddy=Path('/etc/caddy/Caddyfile')
         sites='\n'.join(p.read_text() for p in sorted((caddy.parent/'sites.d').glob('*.caddy')))
         restored_caddy=merge_redirects(caddy.read_text(),redirects,domain,sites)
         if not confirmed and input('Будут заменены все ключи, история и вход владельца. Введи ВОССТАНОВИТЬ: ').strip()!='ВОССТАНОВИТЬ':print('Отменено.');return
         import manage
-        services=['relay-backup','relay-panel','relay-helper','relay-hy2','hysteria-server','relay-awg','amneziawg-server','tproxy-server','mtproxy','relay-cascade','svalka-sync']
+        services=['relay-backup','relay-panel','relay-helper','relay-hy2','hysteria-server','relay-awg','amneziawg-server','relay-qwdtt','qwdtt-server','tproxy-server','mtproxy','relay-cascade','svalka-sync']
         subprocess.run(['systemctl','stop',*services],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         before=manage.backup(include_programs=True);print('Копия состояния до восстановления:',before)
         from backup_control import Controller as Backup
@@ -161,6 +181,9 @@ def restore_main(argv=None, *, confirmed=False):
                 with Amnezia().db() as c:c.execute('DELETE FROM samples')
                 current.update(awg_domain=awg,awg_port=manifest['amnezia_port'])
                 Path('/etc/relay-panel/install.json').write_text(json.dumps(current))
+            if qwdtt:
+                current['qwdtt_port']=restore_qwdtt_units()
+                Path('/etc/relay-panel/install.json').write_text(json.dumps(current))
             backup_source=temp/'files/backup';target=Path('/var/lib/relay-backup')
             target.mkdir(mode=0o700,exist_ok=True)
             for name in ('config.json','rclone.conf'):
@@ -176,6 +199,7 @@ def restore_main(argv=None, *, confirmed=False):
             subprocess.run(['systemctl','restart','relay-helper','relay-panel','relay-backup'],check=True)
             if hy2 and not args.standby:subprocess.run(['systemctl','restart','relay-hy2','hysteria-server'],check=True)
             if awg and not args.standby:subprocess.run(['systemctl','restart','amneziawg-server','relay-awg'],check=True)
+            if current.get('qwdtt_domain') and not args.standby:subprocess.run(['systemctl','restart','qwdtt-server','relay-qwdtt'],check=True)
             if current.get('svalka_domain'):
                 # The restored database holds the old panel account; give it this server's password again.
                 import installer,svalka_install
@@ -204,6 +228,7 @@ def restore_main(argv=None, *, confirmed=False):
                 print('Готово. Используй прежние пароль, 2FA и ключи. Проверь DNS всех доменов.')
                 for protocol,field in (('Hysteria','hy2_port'),('AmneziaWG','awg_port')):
                     if field in current:print(protocol+': открой UDP '+str(current[field]))
+                if current.get('qwdtt_port'):print('qWDTT: открой UDP и TCP '+str(current['qwdtt_port']))
         except Exception:
             if args.standby:
                 migration.standby()
