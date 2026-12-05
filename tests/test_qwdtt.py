@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import shutil
 from pathlib import Path
 import sqlite3
 import sys
@@ -169,6 +170,47 @@ class NetworkTests(unittest.TestCase):
         self.assertIn('IPAddressAllow=localhost', units['relay-qwdtt.service'])
         self.assertIn('func enableBBR()', qwdtt_install.OPTIMIZATION)
         self.assertEqual(len(qwdtt_install.SOURCE_SHA256), 64)
+
+    # Excerpt of upstream a296c57 server/connections.go, handleConn: the client -> WG and WG -> client loops.
+    PROXY_LOOPS = ('\t\tfor {\n'
+                   '\t\t\tclientConn.SetReadDeadline(time.Now().Add(30 * time.Minute))\n'
+                   '\t\t\tnn, err := clientConn.Read(*b)\n'
+                   '\t\t\t// Skip keepalive packets: первый байт 0xFF\n'
+                   '\t\t}\n'
+                   '\t\tfor {\n'
+                   '\t\t\twgConn.SetReadDeadline(time.Now().Add(30 * time.Minute))\n'
+                   '\t\t\tnn, err := wgConn.Read(*b)\n'
+                   '\t\t}\n')
+
+    def upstream_tree(self, connections):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        (root / 'server').mkdir()
+        (root / 'server/connections.go').write_text(connections, encoding='utf-8')
+        (root / 'server/optimization.go').write_text('package main\n', encoding='utf-8')
+        return root
+
+    def test_dead_client_stream_is_dropped_after_90_seconds(self):
+        root = self.upstream_tree(self.PROXY_LOOPS)
+        qwdtt_install.patch_source(root)
+        patched = (root / 'server/connections.go').read_text(encoding='utf-8')
+        self.assertIn('clientConn.SetReadDeadline(time.Now().Add(90 * time.Second))\n\t\t\tnn, err := clientConn.Read(*b)', patched)
+        self.assertNotIn('clientConn.SetReadDeadline(time.Now().Add(30 * time.Minute))', patched)
+        # Only the client side changes: WireGuard may stay silent while the client keeps the stream alive.
+        self.assertIn('wgConn.SetReadDeadline(time.Now().Add(30 * time.Minute))', patched)
+        self.assertIn('первый байт 0xFF', patched)
+        self.assertIn('func enableBBR()', (root / 'server/optimization.go').read_text(encoding='utf-8'))
+        # Keepalives come every 10 s: the limit must leave several of them, and stay well under the old 30 min.
+        self.assertGreaterEqual(qwdtt_install.CLIENT_IDLE, 60)
+        self.assertLessEqual(qwdtt_install.CLIENT_IDLE, 180)
+
+    def test_changed_upstream_stops_the_build(self):
+        changed = self.PROXY_LOOPS.replace('30 * time.Minute))\n\t\t\tnn, err := clientConn', '20 * time.Minute))\n\t\t\tnn, err := clientConn')
+        for text in (changed, self.PROXY_LOOPS * 2):
+            root = self.upstream_tree(text)
+            with self.assertRaisesRegex(RuntimeError, 'connections.go'):
+                qwdtt_install.patch_source(root)
+            self.assertEqual((root / 'server/connections.go').read_text(encoding='utf-8'), text)
 
     def test_settings_validation(self):
         control.validate_settings({'host': 'qwdtt.example.com', 'port': 56000, 'routing': 'ru_split'})
