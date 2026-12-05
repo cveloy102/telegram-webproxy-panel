@@ -28,7 +28,25 @@ func enableBBR() {
 	log.Println("[SYS] Keeping host TCP congestion control unchanged")
 }
 '''
+# Upstream keeps a silent client stream for 30 minutes before it drops it, so every reconnect (app update,
+# Wi-Fi <-> mobile) leaves dead sessions holding goroutines and a WireGuard socket. AutoTurn and qWDTT clients
+# send a keepalive (first byte 0xFF, read in this same loop) every 10 seconds: 90 seconds of silence means
+# the stream is dead. Pinned to the exact upstream text: a changed source fails the build instead of
+# silently keeping the old timeout.
+CLIENT_IDLE=90
+CLIENT_DEADLINE_UPSTREAM='\t\t\tclientConn.SetReadDeadline(time.Now().Add(30 * time.Minute))\n\t\t\tnn, err := clientConn.Read(*b)\n'
+CLIENT_DEADLINE=f'\t\t\tclientConn.SetReadDeadline(time.Now().Add({CLIENT_IDLE} * time.Second))\n\t\t\tnn, err := clientConn.Read(*b)\n'
 BUFFERS=25165824
+
+
+def patch_source(source):
+    """Apply the panel's changes to the unpacked upstream tree; raise if upstream no longer matches."""
+    (source/'server/optimization.go').write_text(OPTIMIZATION)
+    connections=source/'server/connections.go'
+    text=connections.read_text(encoding='utf-8')
+    if text.count(CLIENT_DEADLINE_UPSTREAM)!=1:
+        raise RuntimeError('qWDTT: исходник server/connections.go не совпадает с ожидаемым, патч таймаута не применён')
+    connections.write_text(text.replace(CLIENT_DEADLINE_UPSTREAM,CLIENT_DEADLINE),encoding='utf-8')
 
 
 def port_free(port):
@@ -150,7 +168,7 @@ def build(setup,work):
     archive=work/'qwdtt.tar.gz'
     setup.download(f'https://codeload.github.com/SpaceNeuroX/proxy-turn-vk-android/tar.gz/{SOURCE_COMMIT}',archive,SOURCE_SHA256)
     source=setup.extract(archive,work/'qwdtt-source')
-    (source/'server/optimization.go').write_text(OPTIMIZATION)
+    patch_source(source)
     toolchain=work/'awg-toolchain'
     toolchain=next(toolchain.iterdir()) if toolchain.exists() else None
     if toolchain is None or not (toolchain/'bin/go').exists():
