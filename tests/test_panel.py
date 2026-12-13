@@ -99,6 +99,14 @@ class PanelTests(unittest.TestCase):
         with patch('cascade_routes.helper',return_value={'enabled':False}) as helper:
             result=self.client.post('/control/api/cascade/action',base_url=url,json=payload,headers=headers)
             self.assertEqual(result.status_code,200);helper.assert_called_once_with(payload)
+        self.assertIn('cascade-dns-toggle',page.text)
+        with patch('cascade_routes.helper',return_value={'dns_filter':{'enabled':True}}) as helper:
+            data={'op':'dns_filter','enabled':True}
+            route='/control/api/cascade/action'
+            self.assertEqual(self.client.post(route,base_url=url,json=data).status_code,403)
+            helper.assert_not_called()
+            self.assertEqual(self.client.post(route,base_url=url,json=data,headers=headers).status_code,200)
+            helper.assert_called_once_with(data)
         with patch('cascade_routes.helper',side_effect=ValueError('Проверка выхода не прошла')):
             result=self.client.post('/control/api/cascade/action',base_url=url,json={'op':'enable'},headers=headers)
             self.assertEqual(result.status_code,400);self.assertIn('Проверка',result.json['error'])

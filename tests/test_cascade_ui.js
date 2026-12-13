@@ -1,10 +1,10 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const nodes=new Map();
-function node(id){if(!nodes.has(id))nodes.set(id,{value:'',textContent:'',content:'csrf',disabled:false,elements:[],addEventListener(){}});return nodes.get(id);}
+function node(id){if(!nodes.has(id))nodes.set(id,{value:'',textContent:'',content:'csrf',disabled:false,elements:[],setAttribute(key,value){this[key]=value;},addEventListener(key,handler){this[key]=handler;}});return nodes.get(id);}
 node('cascade-config').elements=[node('cascade-name'),node('cascade-host'),node('cascade-port')];
 node('cascade-pair').elements=[node('cascade-reply')];
-const buttons=['cascade-test','cascade-enable','cascade-disable'].map(node);
+const buttons=['cascade-test','cascade-enable','cascade-disable','cascade-dns-toggle'].map(node);
 let unavailable=false,state={enabled:false,configured:true,name:'Norway',host:'138.16.143.97',port:51821,pairing:{schema:1,ru_public_key:'public'},handshake:0};
 const context=vm.createContext({document:{getElementById:node,querySelector:()=>node('csrf'),querySelectorAll:()=>buttons},console,Date,confirm:()=>true,setInterval(){},fetch:async()=>{if(unavailable)throw Error('unavailable');return {ok:true,json:async()=>state};}});
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../panel/static/cascade.js'),'utf8'),context);
@@ -23,6 +23,22 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,'../panel/static/cascade.js'
   assert.equal(node('cascade-enable').disabled,true);
   assert.equal(node('cascade-disable').disabled,false);
   assert.equal(node('cascade-error').textContent,'Previous operation failed');
+  const toggle=node('cascade-dns-toggle');
+  assert.equal(toggle.disabled,true,'legacy exit should not permit enablement');
+  state.dns_filter={status:'idle',enabled:false,provider:'adguard',blocklist:'normal'};
+  await vm.runInContext('refresh()',context);
+  assert.equal(toggle.disabled,false);
+  assert.match(node('cascade-dns-status').textContent,/HaGeZi normal/);
+  state.dns_filter={...state.dns_filter,status:'active',enabled:true};
+  await vm.runInContext('refresh()',context);
+  assert.equal(toggle['aria-pressed'],'true');
+  assert.match(node('cascade-dns-status').textContent,/работает/);
+  state.dns_filter.status='degraded';
+  await vm.runInContext('refresh()',context);
+  assert.match(node('cascade-dns-status').textContent,/Временно без фильтра/);
+  state.dns_filter.status='unavailable';
+  await vm.runInContext('refresh()',context);
+  assert.equal(toggle.disabled,false,'owner can revoke even when the exit is unreachable');
   unavailable=true;await vm.runInContext('refresh()',context);
   for(const button of buttons)assert.equal(button.disabled,true);
   assert.match(node('cascade-error').textContent,/unavailable/);

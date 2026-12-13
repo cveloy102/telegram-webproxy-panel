@@ -14,6 +14,7 @@ import time
 from cascade_network import (ROOT, INTERFACE, ENTRY, TABLE, PRIORITIES, run, public_key, endpoint,
                              entry_firewall, replace_table, setup_interface, policy_routes, remove_runtime, validate_state, tunnel_tool)
 from migration_state import mutation
+from cascade_dns import Policy
 
 
 def atomic(path, value):
@@ -45,6 +46,7 @@ class Controller:
             uids = [pwd.getpwnam(name).pw_uid for name in ('hysteria', 'mtproxy')]
         self.uids = uids
         self.last_check = None
+        self.dns = Policy()
         self.health_error = ''
 
     def read(self):
@@ -63,6 +65,7 @@ class Controller:
     def status(self):
         value = self.read()
         result = {k: value[k] for k in ('enabled', 'name', 'host', 'port', 'exit_public_key') if k in value}
+        result['dns_filter'] = self.dns.status(value)
         result.update(configured=bool(value.get('exit_public_key')), last_check=self.last_check, error=self.health_error,
                       handshake=0, available=True)
         if (self.root / 'public.key').exists():
@@ -157,8 +160,19 @@ class Controller:
                 if not isinstance(reply, dict) or reply.get('schema') != 1: raise ValueError('Вставь ответ установщика выходного узла.')
                 key = public_key(reply.get('exit_public_key'))
                 if key == (self.root / 'public.key').read_text().strip(): raise ValueError('Нужен ключ выходного узла, а не RU.')
+                if state.get('exit_public_key') != key:
+                    state.pop('dns_filter', None)
+                    self.dns.report = None
                 state['exit_public_key'] = key
                 self.apply(state); atomic(self.path, state); self.last_check = None
+            elif op == 'dns_filter':
+                if set(payload) != {'op', 'enabled'} or type(payload['enabled']) is not bool:
+                    raise ValueError('Нужен переключатель DNS-фильтра.')
+                if payload['enabled'] and self.dns.status(state)['status'] == 'unavailable':
+                    raise ValueError('Сначала включи каскад и подключи модуль DNS на выходном VPS.')
+                # No service restart, route changes, key rotation or direct egress.
+                state['dns_filter'] = payload['enabled']
+                atomic(self.path, state)
             elif op == 'check':
                 self.probe(state)
             elif op == 'enable':
@@ -173,6 +187,8 @@ class Controller:
                     raise ValueError('Выключение разрешит прямой выход через RU. Подтверди DIRECT.')
                 names = self.stop_clients()
                 state['enabled'] = False
+                state.pop('dns_filter', None)
+                self.dns.report = None
                 self.apply(state); atomic(self.path, state)
                 self.start_clients(names)
             else: raise ValueError('Неизвестная операция каскада.')
@@ -209,6 +225,7 @@ def serve():
     with socketserver.ThreadingUnixStreamServer(str(path), Handler) as server:
         os.chown(path, 0, grp.getgrnam('relayadmin').gr_gid); path.chmod(0o660)
         threading.Thread(target=controller.monitor, daemon=True).start()
+        threading.Thread(target=controller.dns.serve, args=(controller.read,), daemon=True).start()
         notify_ready()
         server.serve_forever()
 

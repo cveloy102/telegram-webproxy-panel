@@ -1,0 +1,121 @@
+"""DNS leg for smoke_cascade.py. Runs entirely inside the disposable WG topology."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+PANEL = Path(__file__).resolve().parents[1] / 'panel'
+PREAMBLE = 'import sys;sys.path.insert(0,' + repr(str(PANEL)) + ');'
+# Two server roles with different answers; no real DNS requests leave these namespaces.
+SERVER = r"""
+import socketserver,threading,socket,struct
+from cascade_dns_exit import EXIT,DNS_PORT,TARGETS,PROOF_IP,PROOF
+
+def receive(stream,n):
+    value=b''
+    while len(value)<n:
+        chunk=stream.recv(n-len(value))
+        if not chunk:raise EOFError()
+        value+=chunk
+    return value
+
+def answer(query):
+    ip = '93.184.216.34' if filtering else '93.184.216.35'
+    if filtering and PROOF.split('.')[0].encode() in query:ip=PROOF_IP
+    return (query[:2] + struct.pack('!HHH',0x8180,1,1) + query[8:] +
+            b'\xc0\x0c\0\1\0\1\0\0\0\x01\0\4' + socket.inet_aton(ip))
+
+class TCP(socketserver.BaseRequestHandler):
+    def handle(self):
+        size=struct.unpack('!H',receive(self.request,2))[0]
+        body=answer(receive(self.request,size))
+        self.request.sendall(struct.pack('!H',len(body))+body)
+
+class UDP(socketserver.BaseRequestHandler):
+    def handle(self):
+        query,sock=self.request
+        sock.sendto(answer(query),self.client_address)
+
+for host in ([EXIT] if filtering else TARGETS):
+    addr=(host,DNS_PORT if filtering else 53)
+    for service,handler in [(socketserver.TCPServer,TCP),(socketserver.UDPServer,UDP)]:
+        server=service(addr,handler)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+threading.Event().wait()
+"""
+
+
+def check(ns, py, names, processes, entry_root):
+    def start(name, script):
+        p = subprocess.Popen(['ip', 'netns', 'exec', names[name], sys.executable, '-c', PREAMBLE + script])
+        processes.append(p)
+        return p
+
+    targets = ('1.1.1.1', '1.0.0.1', '8.8.8.8')
+    for target in targets:
+        ns('web', 'ip', 'addr', 'add', target + '/32', 'dev', 'uplink')
+        ns('exit', 'ip', 'route', 'add', target + '/32', 'via', '203.0.113.2')
+    web = start('web', 'filtering=False\n' + SERVER)
+    resolver = start('exit', 'filtering=True\n' + SERVER)
+    path = entry_root / 'state.json'
+    state = json.loads(path.read_text())
+    policy = start('ru', 'from cascade_dns import Policy;import json;from pathlib import Path;'
+                         f'Policy().serve(lambda:json.loads(Path({str(path)!r}).read_text()))')
+    time.sleep(.5)
+    assert all(p.poll() is None for p in (resolver, web, policy))
+    def query(expected):
+        py('client', 'from cascade_dns_exit import lookup,TARGETS\n'
+                     'for target in TARGETS:\n'
+                     ' for tcp in (True,False):\n'
+                     '  got=lookup("example.org",tcp,(target,53))\n'
+                     f'  assert list(map(str,got))==[{expected!r}],(target,tcp,got)')
+    def cycle(status, expected):
+        py('exit', f'from cascade_dns_exit import cycle; result=cycle({status!r},'
+                   '{"provider":"adguard","blocklist":"normal"});'
+                   f'assert result=={expected!r},result')
+    def set_policy(value):
+        state['dns_filter'] = value
+        pending = path.with_suffix('.next')
+        pending.write_text(json.dumps(state))
+        pending.replace(path)
+    try:
+        # Without a lease, the VPN goes to its original resolvers.
+        cycle('degraded', 'idle')
+        query('93.184.216.35')
+        set_policy(True)
+        cycle('idle', 'active')
+        cycle('active', 'active')
+        query('93.184.216.34')
+        # No DNAT: a direct request from the authenticated peer is still refused.
+        py('ru', 'from cascade_dns_exit import lookup,EXIT,DNS_PORT\n'
+                 'try: lookup("example.org",False,(EXIT,DNS_PORT),.4)\n'
+                 'except OSError: pass\n'
+                 'else: raise AssertionError("Private listener accepted a direct request")')
+        set_policy(False)
+        cycle('active', 'idle')
+        query('93.184.216.35')
+        set_policy(True)
+        cycle('idle', 'active')
+        query('93.184.216.34')
+        # Simulate a hung watchdog. Its process does not get to run cleanup.
+        time.sleep(22)
+        query('93.184.216.35')
+        cycle('active', 'active')
+        query('93.184.216.34')
+        # A dead resolver must not stop forwarding other requests.
+        resolver.terminate()
+        resolver.wait(timeout=3)
+        py('exit', 'from cascade_dns_exit import healthy,apply\n'
+                   'try: ok=healthy()\n'
+                   'except OSError: ok=False\n'
+                   'assert not ok\n'
+                   'apply(False)')
+        query('93.184.216.35')
+        print('PASS: real WG DNS policy, UDP/TCP, guarded DNAT, disable, lease expiry and recovery')
+    finally:
+        set_policy(False)
+        for process in (policy, resolver, web):
+            process.terminate()
+            process.wait(timeout=3)
+        py('exit', 'from cascade_dns_exit import apply;apply(False)')

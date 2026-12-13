@@ -15,6 +15,7 @@ MARK = '0x20781'
 OUTER_MARK = '0x20782'
 AWG_RU_MARK = '0x20783'
 QWDTT = 'wdtt0'
+POLICY_PORT = 953  # peer-only UDP, outside the installer range for VPN listen ports
 PRIORITIES = ('10781', '10782')
 ROOT = Path('/etc/relay-cascade')
 PRIVATE = '0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4'
@@ -147,6 +148,8 @@ def endpoint(value):
 def validate_state(value):
     if not isinstance(value, dict) or value.get('schema') != 1 or type(value.get('enabled')) is not bool:
         raise ValueError('Некорректное состояние каскада.')
+    if 'dns_filter' in value and type(value['dns_filter']) is not bool:
+        raise ValueError('Некорректный переключатель DNS-фильтра.')
     if 'host' in value:
         endpoint(value['host'])
         if type(value.get('port')) is not int or not 1024 <= value['port'] <= 65535:
@@ -227,6 +230,7 @@ def entry_firewall(uids, enabled):
   type filter hook input priority -5; policy accept;
   iifname "{INTERFACE}" ct state {{ established, related }} accept
   iifname "{INTERFACE}" ip saddr {EXIT} icmp type echo-request accept
+  iifname "{INTERFACE}" ip saddr {EXIT} ip daddr {ENTRY} udp dport {POLICY_PORT} accept
   iifname "{INTERFACE}" drop
  }}
  chain nat {{

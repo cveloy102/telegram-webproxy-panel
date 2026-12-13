@@ -107,6 +107,8 @@ HTTPServer(('0.0.0.0',18082),Handler).serve_forever()
                 last_error = str(error); time.sleep(.2)
         else: raise AssertionError('Local proxy traffic did not use the exit: ' + last_error)
         assert curl('client') == '203.0.113.1'
+        from smoke_cascade_dns import check as check_dns_filter
+        check_dns_filter(ns, py, names, processes, entry_root)
         # Compile the actual bundled 13k-prefix set in the real kernel first.
         py('ru','from awg_routing import Runtime,seed;Runtime().install(["10.77.0.2"],seed()["networks"],[])')
         assert curl('client')=='203.0.113.1'

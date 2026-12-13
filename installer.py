@@ -718,6 +718,7 @@ def main():
     modes=parser.add_mutually_exclusive_group()
     modes.add_argument('--update',action='store_true',help='Сразу обновить установленную панель, без меню')
     modes.add_argument('--recover',action='store_true',help='Открыть мастер восстановления из зашифрованной копии')
+    modes.add_argument('--exit-dns',action='store_true',help='Добавить или обновить DNS-фильтр на существующем выходном узле')
     modes.add_argument('--exit-node',action='store_true',help='Установить только зарубежный выходной узел каскада')
     modes.add_argument('--prepare-cascade',action='store_true',help='Подготовить туннель до установки, если Telegram недоступен из RU')
     args=parser.parse_args()
@@ -726,6 +727,10 @@ def main():
     if args.prepare_cascade:
         from cascade_install import prepare_entry
         prepare_entry(sys.modules[__name__]);return
+    if args.exit_dns:
+        sys.path.insert(0,str(P(__file__).parent/'panel'))
+        from cascade_dns_install import install
+        install(sys.modules[__name__],args.source.resolve());return
     if args.exit_node:
         from cascade_install import install_exit
         install_exit(sys.modules[__name__],args.source.resolve());return

@@ -21,4 +21,12 @@
 <button class="fc-button" id="cascade-test" type="button" disabled>Проверить выход</button>
 <button class="fc-button fc-primary" id="cascade-enable" type="button" disabled>Включить каскад</button>
 <p><button class="fc-button" id="cascade-disable" type="button" disabled>Выключить каскад и разрешить выход через RU</button></p></div></div>
+<div class="fc-rule"><div><h3>Блокировка рекламы</h3>
+<p>Один фильтр для всех профилей. Ключи и маршруты не меняются. Фильтруется обычный DNS через выход каскада. Прямой трафик и собственный защищённый DNS приложений, включая DoH AutoTurn, не перехватываются.</p>
+<p id="cascade-dns-status" role="status">Проверяю модуль на выходном сервере…</p>
+<button class="fc-button" id="cascade-dns-toggle" type="button" aria-pressed="false" disabled>Включить фильтр</button>
+<details id="cascade-dns-help"><summary>Как подключить модуль</summary>
+<p>На уже настроенном выходном VPS запусти установщик той же версии с параметром <code>--exit-dns</code>. Выбери AdGuard DNS и, если нужен, свой список HaGeZi. Затем включи каскад и дождись связи с модулем. Открывать DNS-порты у хостера не нужно.</p>
+<p>Если проверка фильтра не проходит, новые DNS-запросы идут без фильтра по прежнему маршруту через выход. При обрыве самого каскада прямой выход не разрешается.</p></details>
+</div></div>
 </main></div></div></body></html>

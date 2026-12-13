@@ -33,7 +33,7 @@ def register(app, authorized, csrf):
     @app.post('/control/api/cascade/action')
     def cascade_action():
         payload = request.get_json(silent=True)
-        if not isinstance(payload, dict) or payload.get('op') not in ('configure', 'pair', 'check', 'enable', 'disable'):
+        if not isinstance(payload, dict) or payload.get('op') not in ('configure', 'pair', 'check', 'enable', 'disable', 'dns_filter'):
             return jsonify(error='Неизвестная операция.'), 400
         try: return jsonify(helper(payload))
         except (OSError, ValueError) as error: return jsonify(error=str(error)), 400
