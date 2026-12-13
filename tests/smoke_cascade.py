@@ -1,18 +1,35 @@
 """Real isolated Linux cascade: local proxy sockets, AWG-like forwarding, outage and recovery.
 
 Creates only temporary network namespaces; never modifies host routes or firewall.
-Run as root on Linux with wireguard-tools, nftables, iproute2, curl and setpriv.
+Run as root on Linux with wireguard-tools, nftables, iproute2, conntrack, curl,
+sysctl and setpriv. Use --check to verify dependencies without creating a test network.
 """
 import os
 import json
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 
-if sys.platform != 'linux' or os.geteuid() != 0: raise SystemExit('Linux root required')
+if sys.argv[1:] not in ([], ['--check']):
+    raise SystemExit('Usage: python3 tests/smoke_cascade.py [--check]')
+if sys.platform != 'linux' or not __debug__:
+    raise SystemExit('Linux and Python assertions are required')
+# A single shell "command -v tool1 tool2 ..." may succeed when only one exists.
+required = ('ip', 'wg', 'nft', 'conntrack', 'curl', 'sysctl', 'setpriv')
+missing = [tool for tool in required if not shutil.which(tool)]
+if missing:
+    raise SystemExit('Missing smoke tools: ' + ', '.join(missing) + '. No test network created.')
+if sys.argv[1:] == ['--check']:
+    print('PASS: smoke tools available. No test network created.')
+    raise SystemExit(0)
+if os.geteuid() != 0: raise SystemExit('Linux root required')
+# A userspace WG control socket is not isolated by ip netns exec.
+if any((Path('/run') / folder / 'wg-cascade.sock').exists() for folder in ('wireguard', 'amneziawg')):
+    raise SystemExit('An existing wg-cascade userspace socket shares /run. Use a disposable test host.')
 PANEL = Path(__file__).resolve().parents[1] / 'panel'
 token = secrets.token_hex(3)
 names = {name: 'cc-' + name + '-' + token for name in ('ru', 'exit', 'client', 'web')}
@@ -56,9 +73,15 @@ def curl(name, host='203.0.113.2', uid=None, succeeds=True, source=None):
 
 with tempfile.TemporaryDirectory(prefix='relay-cascade-smoke-') as temporary:
     root = Path(temporary)
+    # Refuse to configure or inspect a host or reused network namespace.
+    seen = {os.stat('/proc/self/ns/net').st_ino}
     try:
         for name in names:
             run('ip', 'netns', 'add', names[name]); created.append(names[name])
+            inode = int(ns(name, sys.executable, '-c', 'import os;print(os.stat("/proc/self/ns/net").st_ino)').stdout)
+            if inode in seen:
+                raise RuntimeError('Test namespace is not isolated: ' + name)
+            seen.add(inode)
             ns(name, 'ip', 'link', 'set', 'lo', 'up')
         link('ru', 'exit', 'underlay', 'underlay', '93.184.216.1/30', '93.184.216.2/30')
         link('exit', 'web', 'uplink', 'uplink', '203.0.113.1/30', '203.0.113.2/30')
@@ -170,6 +193,8 @@ HTTPServer(('0.0.0.0',18082),Handler).serve_forever()
         assert curl('client') == '93.184.216.1'
         print('PASS: proxy sockets, AWG full/split profiles, real GeoIP set, scoped NAT reset, missing geo, RU/foreign outage isolation, bulk, recovery, explicit disable')
     except Exception:
+        if len(seen) != len(names) + 1:
+            raise
         try:
             ns('ru','nft','insert','rule','inet','relay_cascade','mark_output','meta','nftrace','set','1')
             trace_path=root/'trace.log'
@@ -183,7 +208,11 @@ HTTPServer(('0.0.0.0',18082),Handler).serve_forever()
         except Exception:pass
         for name in ('ru', 'exit'):
             print('Diagnostics:', name, flush=True)
-            for command in (['wg','show'],['ip','-4','rule','show'],['ip','-4','route','show','table','all'],['nft','list','ruleset']):
+            # "wg show" without an interface can enumerate host userspace
+            # WireGuard sockets via a shared /run, even from a fresh netns.
+            table = 'relay_cascade_exit' if name == 'exit' else 'relay_cascade'
+            for command in (['ip','-brief','link','show','wg-cascade'], ['ip','-4','rule','show'],
+                            ['ip','-4','route','show','table','all'], ['nft','list','table','inet',table]):
                 try: print(ns(name,*command).stdout, flush=True)
                 except Exception: pass
         raise

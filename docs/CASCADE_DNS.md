@@ -152,6 +152,9 @@ sudo systemctl disable --now relay-cascade-dns
 - `python3 -m unittest discover -s tests -p test_cascade_dns.py -v` и
   `node tests/test_cascade_ui.js` — разрешения, проверка ответов, правила,
   переключатель, отказ и откат установки.
+- `sudo python3 tests/smoke_cascade.py --check` — проверка наличия программ
+  без изменения сети. Утилита `conntrack` обязательна: без неё старый
+  UDP-поток может остаться на фильтре даже при снятом правиле.
 - `sudo python3 tests/smoke_cascade.py` — одноразовые сетевые пространства
   Linux с настоящим WireGuard, nftables и conntrack, но тестовыми DNS.
   Проверяются UDP/TCP, внешний интерфейс, прямой запрос из туннеля,

@@ -88,9 +88,21 @@ def check(ns, py, names, processes, entry_root):
                      'got=lookup("example.org",False,("1.1.1.1",53))\n'
                      f'assert list(map(str,got))==[{expected!r}],got')
     def cycle(status, expected):
-        py('exit', f'from cascade_dns_exit import cycle; result=cycle({status!r},'
-                   '{"provider":"adguard","blocklist":"normal"});'
-                   f'assert result=={expected!r},result')
+        result = py('exit', f'from cascade_dns_exit import cycle; result=cycle({status!r},'
+                            '{"provider":"adguard","blocklist":"normal"});'
+                            f'assert result=={expected!r},result')
+        for line in result.stderr.splitlines():
+            if line.startswith('WARNING:root:DNS:'):
+                print(line, flush=True)
+    def mapped_count():
+        # Read only our synthetic traffic inside the isolated exit. Report
+        # counts, not connection details. Keep the actual wire assertion below.
+        try:
+            rows = ns('exit', 'conntrack', '-L', '-f', 'ipv4', '-p', 'udp',
+                      '--orig-src', '10.78.254.1', '--orig-dst', '1.1.1.1', '--dport', '53').stdout
+        except subprocess.CalledProcessError:
+            return 'unavailable'
+        return sum({'src=10.78.254.2', 'sport=53053'} <= set(row.split()) for row in rows.splitlines())
     def set_policy(value):
         state['dns_filter'] = value
         pending = path.with_suffix('.next')
@@ -108,8 +120,10 @@ def check(ns, py, names, processes, entry_root):
         direct_must_fail('ru')
         direct_must_fail('web')
         fixed_source('93.184.216.34')
+        before = mapped_count()
         set_policy(False)
         cycle('active', 'idle')
+        print(f'DNS: synthetic UDP DNAT mappings on disable: {before} -> {mapped_count()}', flush=True)
         fixed_source('93.184.216.35')
         query('93.184.216.35')
         set_policy(True)

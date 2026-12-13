@@ -115,6 +115,24 @@ class EntryTests(unittest.TestCase):
             self.assertNotIn('dns_filter', self.c.read())
 
 
+class SmokePrerequisites(unittest.TestCase):
+    def test_missing_conntrack_stops_before_creating_network(self):
+        command = [sys.executable, str(SOURCE / 'tests/smoke_cascade.py')]
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ('ip', 'wg', 'nft', 'curl', 'sysctl', 'setpriv'):
+                (Path(folder) / name).symlink_to('/bin/false')
+            def run(*extra):
+                return subprocess.run(command + list(extra), env={'PATH': folder}, capture_output=True, text=True)
+            for args in ([], ['--check']):
+                result = run(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Missing smoke tools: conntrack. No test network created.', result.stderr)
+            (Path(folder) / 'conntrack').symlink_to('/bin/false')
+            result = run('--check')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('No test network created', result.stdout)
+
+
 class WatchTests(unittest.TestCase):
     def test_only_bounded_targeted_rules_on_exit(self):
         rules = addon.transaction(True, True, False, {})
