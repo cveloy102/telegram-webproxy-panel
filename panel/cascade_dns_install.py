@@ -86,16 +86,20 @@ UMask=0077
     directory = '/run/relay-cascade-dns'
     # AGH normalizes the config at startup. Give it a new, ephemeral copy
     # each time, never write to the verified release or the VPN state.
+    # Only the two fixed root-owned firewall helpers run with privileges.
+    # AGH itself and its writable runtime stay unprivileged.
     resolver = base + f"""DynamicUser=yes
 CapabilityBoundingSet=
 RuntimeDirectory=relay-cascade-dns
 RuntimeDirectoryMode=0700
 WorkingDirectory={directory}
+ExecStartPre=+/usr/bin/python3 -B {current}/cascade_dns_exit.py --protect
 ExecStartPre=/usr/bin/mkdir -p {directory}/data/filters
 ExecStartPre=/usr/bin/cp {current}/1.txt {directory}/data/filters/1.txt
 ExecStartPre=/usr/bin/cp {current}/AdGuardHome.yaml {directory}/AdGuardHome.yaml
 ExecStartPre=/usr/bin/test -s {directory}/AdGuardHome.yaml
 ExecStart={current}/AdGuardHome --no-check-update --no-permcheck -c {directory}/AdGuardHome.yaml -w {directory}
+ExecStopPost=+/usr/bin/python3 -B {current}/cascade_dns_exit.py --unprotect
 StandardOutput=null
 StandardError=null
 MemoryMax=384M
@@ -226,6 +230,10 @@ def install(setup, source):
         setup.run('systemctl', 'is-active', '--quiet', 'relay-cascade-exit')
         if INSTALL.is_symlink() or (INSTALL.exists() and not (INSTALL / 'current').is_symlink() and any(INSTALL.iterdir())):
             raise RuntimeError('Каталог модуля DNS занят другой установкой.')
+        if not (INSTALL / 'current').is_symlink():
+            setup.check_udp_port(DNS_PORT)
+            setup.check_tcp_port(DNS_PORT)
+            setup.check_tcp_port(18587)
         setup.directory(INSTALL)
         if not shutil.which('conntrack'):
             setup.run('apt-get', 'update')

@@ -177,7 +177,35 @@ class WatchTests(unittest.TestCase):
             apply.assert_called_with(False)
             healthy.return_value = True
             self.assertEqual(addon.cycle('degraded', settings), 'active')
-            apply.assert_called_with(True)
+            self.assertTrue(apply.call_args.args[0])
+            self.assertGreater(apply.call_args.args[1], 0)
+
+    def test_slow_or_stalled_check_cannot_renew_old_grant(self):
+        with patch.object(addon.time, 'monotonic', return_value=7), patch.object(addon, 'nft') as nft:
+            with self.assertRaises(RuntimeError):
+                addon.commit('rules', deadline=7)
+            nft.assert_called_once_with('--check', '-f', '-', script='rules')
+
+    def test_guard_drops_direct_and_non_tunnel_connections_only_on_its_listener(self):
+        with patch.object(addon, 'inet_tables', return_value=set()), patch.object(addon, 'commit') as commit:
+            addon.protect(True)
+            rules = commit.call_args.args[0]
+            self.assertIn('input priority -6', rules)
+            self.assertNotIn('hook forward', rules)
+            self.assertNotIn('hook output', rules)
+            self.assertNotIn('policy drop', rules)
+            for proto in ('tcp', 'udp'):
+                target = f'ip daddr {net.EXIT} {proto} dport {dns.DNS_PORT}'
+                self.assertIn(f'iifname "lo" ip saddr {net.EXIT} {target} return', rules)
+                self.assertIn(addon.via_tunnel(proto) + ' return', rules)
+                self.assertIn(target + ' drop', rules)
+            commit.reset_mock()
+            addon.protect(False)
+            commit.assert_not_called()
+        with patch.object(addon, 'inet_tables', return_value={addon.GUARD}), patch.object(addon, 'nft', return_value='{"nftables":[]}'):
+            for enabled in (False, True):
+                with self.assertRaises(RuntimeError):
+                    addon.protect(enabled)
 
     def test_proof_and_upstream_are_independent(self):
         import ipaddress
@@ -240,6 +268,8 @@ class InstallerTests(unittest.TestCase):
             self.assertIn('ProtectSystem=strict', unit)
         self.assertIn('DynamicUser=yes', units[install.AGH])
         self.assertIn('CapabilityBoundingSet=\n', units[install.AGH])
+        self.assertIn('--protect', units[install.AGH])
+        self.assertIn('--unprotect', units[install.AGH])
         self.assertIn('--clear', units[install.WATCH])
 
     def test_failed_upgrade_restores_previous_release_and_only_dns_services(self):

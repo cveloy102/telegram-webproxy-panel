@@ -57,6 +57,7 @@ def check(ns, py, names, processes, entry_root):
         ns('web', 'ip', 'addr', 'add', target + '/32', 'dev', 'uplink')
         ns('exit', 'ip', 'route', 'add', target + '/32', 'via', '203.0.113.2')
     web = start('web', 'filtering=False\n' + SERVER)
+    py('exit', 'from cascade_dns_exit import protect;protect(True)')
     resolver = start('exit', 'filtering=True\n' + SERVER)
     path = entry_root / 'state.json'
     state = json.loads(path.read_text())
@@ -70,6 +71,22 @@ def check(ns, py, names, processes, entry_root):
                      ' for tcp in (True,False):\n'
                      '  got=lookup("example.org",tcp,(target,53))\n'
                      f'  assert list(map(str,got))==[{expected!r}],(target,tcp,got)')
+    def direct_must_fail(name):
+        py(name, 'from cascade_dns_exit import lookup,EXIT,DNS_PORT\n'
+                 'for tcp in (False,True):\n'
+                 ' try: lookup("example.org",tcp,(EXIT,DNS_PORT),.4)\n'
+                 ' except OSError: pass\n'
+                 ' else: raise AssertionError("Private listener accepted a direct request")')
+    def fixed_source(expected):
+        # Reuse an identical UDP tuple across explicit revocation. A fresh
+        # ephemeral port alone could hide a broken conntrack deletion.
+        py('client', 'from cascade_dns_exit import lookup,socket\n'
+                     'original=socket.socket\n'
+                     'def bound(*args):\n'
+                     ' s=original(*args);s.bind(("10.77.0.2",20553));return s\n'
+                     'socket.socket=bound\n'
+                     'got=lookup("example.org",False,("1.1.1.1",53))\n'
+                     f'assert list(map(str,got))==[{expected!r}],got')
     def cycle(status, expected):
         py('exit', f'from cascade_dns_exit import cycle; result=cycle({status!r},'
                    '{"provider":"adguard","blocklist":"normal"});'
@@ -82,18 +99,18 @@ def check(ns, py, names, processes, entry_root):
     try:
         # Without a lease, the VPN goes to its original resolvers.
         cycle('degraded', 'idle')
+        direct_must_fail('web')
         query('93.184.216.35')
         set_policy(True)
         cycle('idle', 'active')
         cycle('active', 'active')
         query('93.184.216.34')
-        # No DNAT: a direct request from the authenticated peer is still refused.
-        py('ru', 'from cascade_dns_exit import lookup,EXIT,DNS_PORT\n'
-                 'try: lookup("example.org",False,(EXIT,DNS_PORT),.4)\n'
-                 'except OSError: pass\n'
-                 'else: raise AssertionError("Private listener accepted a direct request")')
+        direct_must_fail('ru')
+        direct_must_fail('web')
+        fixed_source('93.184.216.34')
         set_policy(False)
         cycle('active', 'idle')
+        fixed_source('93.184.216.35')
         query('93.184.216.35')
         set_policy(True)
         cycle('idle', 'active')
@@ -112,10 +129,10 @@ def check(ns, py, names, processes, entry_root):
                    'assert not ok\n'
                    'apply(False)')
         query('93.184.216.35')
-        print('PASS: real WG DNS policy, UDP/TCP, guarded DNAT, disable, lease expiry and recovery')
+        print('PASS: real WG DNS policy, UDP/TCP, tunnel and uplink guards, same-tuple disable, lease expiry and recovery')
     finally:
         set_policy(False)
         for process in (policy, resolver, web):
             process.terminate()
             process.wait(timeout=3)
-        py('exit', 'from cascade_dns_exit import apply;apply(False)')
+        py('exit', 'from cascade_dns_exit import apply,protect;apply(False);protect(False)')

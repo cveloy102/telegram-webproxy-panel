@@ -15,6 +15,7 @@ from cascade_network import ENTRY, EXIT, INTERFACE
 
 BASE = 'relay_cascade_exit'
 TABLE = 'relay_dns_exit'
+GUARD = 'relay_dns_guard'
 OWNER = 'relay-dns-v1'
 # Only ordinary DNS addresses shipped by the panel. Never intercept private
 # targets, arbitrary application traffic, or the exit's own upstream requests.
@@ -100,18 +101,28 @@ def nft(*args, script=None):
     return result.stdout
 
 
-def snapshot():
-    """Never re-render or flush the live WireGuard firewall. Own two tagged rules only."""
+def inet_tables():
     tables = set()
     for item in json.loads(nft('-j', 'list', 'tables'))['nftables']:
         table = item.get('table', {})
         if table.get('family') == 'inet':
             tables.add(table['name'])
-    managed = TABLE in tables
-    if managed:
-        contents = json.loads(nft('-j', 'list', 'table', 'inet', TABLE))['nftables']
-        if not any(item.get('chain', {}).get('name') == 'relay_dns_v1' for item in contents):
-            raise RuntimeError('Конфликт таблицы relay_dns_exit, чужие правила не изменены.')
+    return tables
+
+
+def owned(tables, name, marker):
+    if name not in tables:
+        return False
+    contents = json.loads(nft('-j', 'list', 'table', 'inet', name))['nftables']
+    if not any(item.get('chain', {}).get('name') == marker for item in contents):
+        raise RuntimeError(f'Конфликт таблицы {name}, чужие правила не изменены.')
+    return True
+
+
+def snapshot():
+    """Never re-render or flush the live WireGuard firewall. Own two tagged rules only."""
+    tables = inet_tables()
+    managed = owned(tables, TABLE, 'relay_dns_v1')
     handles = {}
     if BASE in tables:
         rows = json.loads(nft('-j', '-a', 'list', 'chain', 'inet', BASE, 'input_guard'))['nftables']
@@ -120,13 +131,38 @@ def snapshot():
             for protocol in ('udp', 'tcp'):
                 if rule.get('comment') == OWNER + '-' + protocol:
                     handles[protocol] = int(rule['handle'])
-    return BASE in tables, managed, handles
+    return BASE in tables and GUARD in tables, managed, handles
+
+
+def via_tunnel(protocol):
+    return (f'iifname "{INTERFACE}" ip saddr {ENTRY} ip daddr {EXIT} {protocol} dport {DNS_PORT} '
+            f'ct status dnat ct original proto-dst 53 ct original ip daddr {{ {", ".join(TARGETS)} }}')
 
 
 def accept_rule(protocol):
-    return (f'insert rule inet {BASE} input_guard iifname "{INTERFACE}" ip saddr {ENTRY} '
-            f'ip daddr {EXIT} {protocol} dport {DNS_PORT} ct status dnat ct original proto-dst 53 '
-            f'ct original ip daddr {{ {", ".join(TARGETS)} }} accept comment "{OWNER}-{protocol}"')
+    return f'insert rule inet {BASE} input_guard {via_tunnel(protocol)} accept comment "{OWNER}-{protocol}"'
+
+
+def protect(enabled):
+    """Cover the listener lifetime, even before activation or if the watchdog dies.
+
+    Linux can receive the private destination on another interface. Neither
+    that nor an established direct connection may bypass the tunnel check.
+    """
+    chain = 'relay_dns_guard_v1'
+    present = owned(inet_tables(), GUARD, chain)
+    lines = [f'delete table inet {GUARD}'] if present else []
+    if enabled:
+        lines += [f'create table inet {GUARD}',
+                  f'add chain inet {GUARD} {chain} {{ type filter hook input priority -6; policy accept; }}']
+        prefix = f'add rule inet {GUARD} {chain}'
+        for protocol in ('udp', 'tcp'):
+            target = f'ip daddr {EXIT} {protocol} dport {DNS_PORT}'
+            lines += [f'{prefix} iifname "lo" ip saddr {EXIT} {target} return',
+                      f'{prefix} {via_tunnel(protocol)} return',
+                      f'{prefix} {target} drop']
+    if lines:
+        commit('\n'.join(lines) + '\n')
 
 
 def transaction(enabled, base, managed, handles):
@@ -173,17 +209,25 @@ def clear_redirects():
                 return
 
 
-def apply(enabled):
+def commit(script, deadline=None):
+    nft('--check', '-f', '-', script=script)
+    if deadline is not None and time.monotonic() >= deadline:
+        raise RuntimeError('Подтверждение фильтра устарело.')
+    nft('-f', '-', script=script)
+
+
+def apply(enabled, deadline=None):
     base, managed, handles = snapshot()
     script = transaction(enabled, base, managed, handles)
     if script:
-        nft('--check', '-f', '-', script=script)
-        nft('-f', '-', script=script)
+        commit(script, deadline)
         if not enabled and managed:
             clear_redirects()
 
 
 def cycle(status, settings):
+    # Never renew on a stale grant after a stalled health check or nft call.
+    deadline = time.monotonic() + POLL
     allowed = poll(status, settings['provider'], settings['blocklist'])
     if not allowed:
         if status != 'idle':
@@ -192,16 +236,21 @@ def cycle(status, settings):
     if not healthy():
         apply(False)
         return 'degraded'
-    apply(True)
+    apply(True, deadline)
     return 'active'
 
 
 def watch():
     settings = json.loads(Path(__file__).with_name('settings.json').read_text())
     status = 'degraded'  # revoke a prior lease on an unclean restart
+    renewed = 0
     while True:
+        if status == 'active' and time.monotonic() - renewed >= LEASE:
+            status = 'degraded'
         try:
             new = cycle(status, settings)
+            if new == 'active':
+                renewed = time.monotonic()
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
             new = 'degraded'
             try:
@@ -220,5 +269,10 @@ if __name__ == '__main__':
         apply(False)
     elif sys.argv[1:] == ['--watch']:
         watch()
+    elif sys.argv[1:] == ['--protect']:
+        protect(True)
+    elif sys.argv[1:] == ['--unprotect']:
+        apply(False)
+        protect(False)
     else:
-        raise SystemExit('Ожидалось --watch или --clear')
+        raise SystemExit('Ожидалось --watch, --clear, --protect или --unprotect')

@@ -6,6 +6,8 @@ This repository contains its own installer, control panel, and optional relay ac
 |---|---|---|
 | Telegram WEB relay | https://github.com/telegramdesktop/tproxy-server | Downloaded at the commit in `installer.py`, verified by SHA-256, then patched locally for accounting. Consult upstream for its terms. |
 | MTProxy | https://github.com/TelegramMessenger/MTProxy | Downloaded at a fixed commit and built locally. GNU GPL v2 terms apply to that component; see upstream license. |
+| AdGuard Home | https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.2 | Optional DNS add-on only. Upstream Linux amd64 executable (GPL v3), downloaded separately, verified by SHA-256; LICENSE.txt retained alongside it. |
+| HaGeZi DNS blocklists | https://github.com/hagezi/dns-blocklists/tree/5762b9e986cafb3bb7131de60af5bfaa2629e531 | Optional Adblock snapshot chosen at installation. Pinned revision and SHA-256 per list. Upstream header retained; see [upstream license](https://github.com/hagezi/dns-blocklists/blob/5762b9e986cafb3bb7131de60af5bfaa2629e531/LICENSE). |
 | Caddy | https://github.com/caddyserver/caddy | Ubuntu package; upstream Apache-2.0. |
 | Hysteria 2 | https://github.com/HyNetworks/hysteria | Optional official binary pinned with SHA-256 in `hysteria_install.py`; upstream MIT. |
 | age | https://github.com/FiloSottile/age | Ubuntu package for X25519 encrypted snapshots; upstream BSD-3-Clause. |
