@@ -77,13 +77,13 @@ def check(ns, py, names, processes, entry_root):
                  ' try: lookup("example.org",tcp,(EXIT,DNS_PORT),.4)\n'
                  ' except OSError: pass\n'
                  ' else: raise AssertionError("Private listener accepted a direct request")')
-    def fixed_source(expected):
+    def fixed_source(expected, port=20553):
         # Reuse an identical UDP tuple across explicit revocation. A fresh
         # ephemeral port alone could hide a broken conntrack deletion.
         py('client', 'from cascade_dns_exit import lookup,socket\n'
                      'original=socket.socket\n'
                      'def bound(*args):\n'
-                     ' s=original(*args);s.bind(("10.77.0.2",20553));return s\n'
+                     f' s=original(*args);s.bind(("10.77.0.2",{port}));return s\n'
                      'socket.socket=bound\n'
                      'got=lookup("example.org",False,("1.1.1.1",53))\n'
                      f'assert list(map(str,got))==[{expected!r}],got')
@@ -113,8 +113,14 @@ def check(ns, py, names, processes, entry_root):
         cycle('degraded', 'idle')
         direct_must_fail('web')
         query('93.184.216.35')
+        fixed_source('93.184.216.35')
         set_policy(True)
         cycle('idle', 'active')
+        fixed_source('93.184.216.34')
+        # A partial reload can leave both marker chains but remove their rules.
+        ns('exit', 'nft', 'flush', 'chain', 'inet', 'relay_dns_exit', 'relay_dns_v1')
+        ns('exit', 'nft', 'flush', 'chain', 'inet', 'relay_dns_guard', 'relay_dns_guard_v1')
+        query('93.184.216.35')
         cycle('active', 'active')
         query('93.184.216.34')
         direct_must_fail('ru')
@@ -128,11 +134,15 @@ def check(ns, py, names, processes, entry_root):
         query('93.184.216.35')
         set_policy(True)
         cycle('idle', 'active')
+        fixed_source('93.184.216.34')
         query('93.184.216.34')
         # Simulate a hung watchdog. Its process does not get to run cleanup.
         time.sleep(22)
         query('93.184.216.35')
-        cycle('active', 'active')
+        # Use a new port during the outage, then reuse it after recovery.
+        fixed_source('93.184.216.35', 20554)
+        cycle('degraded', 'active')  # watch() marks an expired lease degraded
+        fixed_source('93.184.216.34', 20554)
         query('93.184.216.34')
         # A dead resolver must not stop forwarding other requests.
         resolver.terminate()

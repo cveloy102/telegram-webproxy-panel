@@ -10,7 +10,7 @@ import sys
 import tempfile
 import types
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE))
@@ -88,6 +88,8 @@ class EntryTests(unittest.TestCase):
             self.c.dns.reply(STATE, HELLO, net.EXIT)
             self.assertEqual(self.c.dns.status(STATE)['status'], 'idle')
         with patch.object(dns.time, 'monotonic', return_value=1 + dns.LEASE):
+            self.assertEqual(self.c.dns.reply(STATE, dns.QUERY + HELLO[3:19], net.EXIT),
+                             dns.ANSWER + HELLO[3:19] + b'\0')
             self.assertEqual(self.c.dns.status(STATE)['status'], 'unavailable')
         with patch.object(dns, 'peer_socket') as factory:
             sock = factory.return_value.__enter__.return_value
@@ -116,6 +118,7 @@ class EntryTests(unittest.TestCase):
 
 
 class SmokePrerequisites(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux network namespaces')
     def test_missing_conntrack_stops_before_creating_network(self):
         command = [sys.executable, str(SOURCE / 'tests/smoke_cascade.py')]
         with tempfile.TemporaryDirectory() as folder:
@@ -135,7 +138,7 @@ class SmokePrerequisites(unittest.TestCase):
 
 class WatchTests(unittest.TestCase):
     def test_only_bounded_targeted_rules_on_exit(self):
-        rules = addon.transaction(True, True, False, {})
+        rules = addon.transaction(True, {addon.BASE}, None, [])
         for protocol in ('udp', 'tcp'):
             self.assertIn(f'{protocol} dport 53 dnat ip to {net.EXIT}:{dns.DNS_PORT}', rules)
             self.assertIn(f'{protocol} dport {dns.DNS_PORT} ct status dnat ct original proto-dst 53', rules)
@@ -147,16 +150,33 @@ class WatchTests(unittest.TestCase):
         self.assertNotIn('0.0.0.0', rules)
         self.assertNotIn('hook forward', rules)
         with self.assertRaises(RuntimeError):
-            addon.transaction(True, False, False, {})
-        handles = dict(udp=5, tcp=8)
-        renew = addon.transaction(True, True, True, handles)
-        self.assertEqual(len(renew.splitlines()), 2)
-        self.assertNotIn('insert rule', renew)
-        revoke = addon.transaction(False, True, True, handles)
+            addon.transaction(True, set(), None, [])
+        handles = [5, 8, 10]
+        renew = addon.transaction(True, {addon.BASE}, [], handles)
+        self.assertEqual(renew.count('dnat ip to'), 2)
+        self.assertEqual(renew.count('insert rule'), 2)
+        self.assertEqual(renew.count('delete rule'), 3)
+        self.assertNotIn('delete table inet relay_cascade_exit', renew)
+        revoke = addon.transaction(False, {addon.BASE}, [], handles)
         self.assertIn('delete table inet relay_dns_exit\n', revoke)
         self.assertNotIn('delete table inet relay_cascade_exit', revoke)
         self.assertIn('input_guard handle 5', revoke)
-        self.assertEqual(addon.transaction(False, False, False, {}), '')
+        self.assertEqual(addon.transaction(False, set(), None, []), '')
+
+    def test_partial_rules_replaced_before_reporting_active(self):
+        tables = [{'table': {'family': 'inet', 'name': name}}
+                  for name in (addon.BASE, addon.GUARD, addon.TABLE)]
+        replies = [tables, [{'chain': {'name': 'relay_dns_v1'}}],
+                   [{'rule': {'comment': addon.OWNER + '-udp', 'handle': 7}}],
+                   [{'chain': {'name': 'relay_dns_guard_v1'}}]]
+        with patch.object(addon, 'nft', side_effect=[json.dumps({'nftables': r}) for r in replies]), \
+                patch.object(addon, 'commit') as commit, patch.object(addon, 'clear_flows') as clear:
+            addon.apply(True, switching=False)
+            rules = commit.call_args.args[0]
+            self.assertIn('input_guard handle 7', rules)
+            self.assertEqual(rules.count('dnat ip to'), 2)
+            self.assertEqual(rules.count('53053 drop'), 2)
+            clear.assert_called_once_with(True)
 
     def test_atomic_check_before_mutation_foreign_rules_untouched(self):
         rows = [json.dumps({'nftables': [{'table': {'family': 'inet', 'name': name}}
@@ -165,7 +185,8 @@ class WatchTests(unittest.TestCase):
         with patch.object(addon, 'nft', side_effect=rows) as nft, self.assertRaises(RuntimeError):
             addon.apply(False)
         self.assertFalse(any('script' in call.kwargs for call in nft.call_args_list))
-        with patch.object(addon, 'snapshot', return_value=(True, False, {})), patch.object(addon, 'nft') as nft:
+        with patch.object(addon, 'snapshot', return_value=({addon.BASE}, None, [])), \
+                patch.object(addon, 'clear_flows'), patch.object(addon, 'nft') as nft:
             addon.apply(True)
             self.assertEqual(nft.call_args_list[0].args, ('--check', '-f', '-'))
             self.assertEqual(nft.call_args_list[1].args, ('-f', '-'))
@@ -173,7 +194,7 @@ class WatchTests(unittest.TestCase):
 
     def test_conntrack_cleanup_only_redirected_panel_dns(self):
         with patch.object(addon.subprocess, 'run', return_value=types.SimpleNamespace(returncode=0)) as run:
-            addon.clear_redirects()
+            addon.clear_flows(False)
         self.assertEqual(run.call_count, len(addon.TARGETS) * 2)
         for call in run.call_args_list:
             args = call.args[0]
@@ -182,6 +203,33 @@ class WatchTests(unittest.TestCase):
             self.assertEqual(args[args.index('--reply-src') + 1], net.EXIT)
             self.assertEqual(args[args.index('--reply-port-src') + 1], str(dns.DNS_PORT))
             self.assertEqual(args[args.index('--dport') + 1], '53')
+
+    def test_direct_flows_only_on_activation(self):
+        with patch.object(addon.subprocess, 'run', return_value=types.SimpleNamespace(returncode=0)) as run:
+            self.assertTrue(addon.clear_flows(True))
+        self.assertEqual(run.call_count, 6)
+        for request in run.call_args_list:
+            args = request.args[0]
+            self.assertEqual(args[args.index('--orig-src') + 1], net.ENTRY)
+            target = args[args.index('--orig-dst') + 1]
+            self.assertIn(target, addon.TARGETS)
+            self.assertEqual(args[args.index('--reply-src') + 1], target)
+            self.assertEqual(args[args.index('--reply-port-src') + 1], '53')
+
+    def test_failed_cleanup_retries_without_table(self):
+        settings = {'provider': 'adguard', 'blocklist': 'normal'}
+        failed = types.SimpleNamespace(returncode=1, stderr='failed')
+        empty = types.SimpleNamespace(returncode=1, stderr='0 flow entries have been deleted.')
+        with patch.object(addon, 'snapshot', side_effect=[({addon.BASE}, [], []), (set(), None, [])]), \
+                patch.object(addon, 'commit') as commit, patch.object(addon, 'poll', return_value=False) as poll, \
+                patch.object(addon.subprocess, 'run', side_effect=[failed, OSError()] + [empty]*10) as run:
+            with self.assertLogs(level='WARNING'):
+                self.assertEqual(addon.cycle('active', settings), 'cleanup')
+            self.assertEqual(run.call_count, 6)
+            self.assertEqual(poll.call_args.args[0], 'cleanup')
+            self.assertEqual(addon.cycle('cleanup', settings), 'idle')
+            self.assertEqual(run.call_count, 12)
+            self.assertEqual(commit.call_count, 1)
 
     def test_no_lease_without_ack_and_proof(self):
         settings = {'provider': 'unfiltered', 'blocklist': 'normal'}
@@ -193,10 +241,29 @@ class WatchTests(unittest.TestCase):
             healthy.return_value = False
             self.assertEqual(addon.cycle('idle', settings), 'degraded')
             apply.assert_called_with(False)
+            self.assertEqual(poll.call_args.args[0], 'degraded')
             healthy.return_value = True
             self.assertEqual(addon.cycle('degraded', settings), 'active')
             self.assertTrue(apply.call_args.args[0])
             self.assertGreater(apply.call_args.args[1], 0)
+            self.assertEqual(poll.call_args_list[-2:], [call(None, 'unfiltered', 'normal'),
+                                                       call('active', 'unfiltered', 'normal')])
+            poll.side_effect = [True, False, False]
+            self.assertEqual(addon.cycle('active', settings), 'idle')
+            apply.assert_called_with(False)
+
+    def test_failed_check_reports_current_result(self):
+        p = dns.Policy()
+        def exchange(status, provider, blocklist):
+            payload = (dns.QUERY + HELLO[3:19] if status is None else
+                       HELLO[:19] + bytes([dns.STATES.index(status), 0, 2]))
+            return p.reply(dict(STATE, dns_filter=True), payload, net.EXIT)[-1] == 1
+        exchange('active', 'adguard', 'normal')
+        with patch.object(addon, 'poll', exchange), patch.object(addon, 'healthy', return_value=False), \
+                patch.object(addon, 'apply', return_value=True):
+            addon.cycle('active', {'provider': 'adguard', 'blocklist': 'normal'})
+        self.assertEqual(p.status(STATE)['status'], 'degraded')
+        self.assertGreater(p.status(STATE)['reported_at'], 0)
 
     def test_slow_or_stalled_check_cannot_renew_old_grant(self):
         with patch.object(addon.time, 'monotonic', return_value=7), patch.object(addon, 'nft') as nft:
@@ -236,6 +303,21 @@ class WatchTests(unittest.TestCase):
             self.assertTrue(addon.healthy())
             self.assertEqual(lookup.call_args_list[1].args, (addon.PROOF, True))
 
+    def test_only_queried_owner_or_valid_cname_chain(self):
+        q = struct.pack('!HHHHHH', 7, 0x100, 1, 0, 0, 0) + b'\1a\3org\0\0\1\0\1'
+        def rr(owner, kind, value):
+            return owner + struct.pack('!HHIH', kind, 1, 10, len(value)) + value
+        def reply(*records):
+            msg = q[:2] + struct.pack('!HHH', 0x8180, 1, len(records)) + q[8:] + b''.join(records)
+            return list(map(str, addon.answers(msg, q)))
+        a, b = b'\xc0\x0c', b'\1b\xc0\x0e'
+        address = rr(b, 1, socket.inet_aton('1.2.3.4'))
+        self.assertEqual(reply(address), [])
+        self.assertEqual(reply(address, rr(a, 5, b)), ['1.2.3.4'])
+        self.assertEqual(reply(rr(a, 5, b), rr(b, 5, a)), [])
+        self.assertEqual(reply(rr(a, 5, b + b'\0'), address), [])
+        self.assertEqual(reply(rr(b'\xc0\xff', 1, bytes(4))), [])
+
     def test_rejects_mismatched_truncated_servfail_and_nxdomain_health_replies(self):
         q = struct.pack('!HHHHHH', 7, 0x100, 1, 0, 0, 0) + b'\1a\0\0\1\0\1'
         rr = b'\xc0\x0c\0\1\0\1\0\0\0\x0a\0\4' + socket.inet_aton('1.2.3.4')
@@ -252,7 +334,7 @@ class InstallerTests(unittest.TestCase):
         with patch.object(sys, 'argv', ['installer.py', '--exit-dns']), patch.object(install, 'install') as run:
             installer.main()
             run.assert_called_once_with(installer, SOURCE)
-        with patch.object(install.os, 'geteuid', return_value=1), self.assertRaises(RuntimeError):
+        with patch.object(install.os, 'geteuid', return_value=1, create=True), self.assertRaises(RuntimeError):
             install.install(installer, SOURCE)
         for provider, blocklist in [('unfiltered', 'none'), ('fake', 'normal'), ('adguard', 'https://other.invalid')]:
             with self.assertRaises(ValueError):
@@ -290,6 +372,40 @@ class InstallerTests(unittest.TestCase):
         self.assertIn('--unprotect', units[install.AGH])
         self.assertIn('--clear', units[install.WATCH])
 
+    def test_prune_only_marked_inactive_releases(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(install, 'INSTALL', Path(folder)):
+            root = Path(folder)
+            current, previous, old, foreign = [root / ('release-' + name)
+                                               for name in ('new', 'last', 'old', 'foreign')]
+            for path in (current, previous, old, foreign):
+                path.mkdir()
+                if path != foreign:
+                    (path / '.relay-dns-release').write_text(install.MARKER)
+            (root / 'release-link').symlink_to(current, target_is_directory=True)
+            install.prune_releases(current, previous)
+            self.assertFalse(old.exists())
+            self.assertTrue((root / 'release-link').is_symlink())
+            self.assertTrue(all(path.is_dir() for path in (current, previous, foreign)))
+
+    def test_full_disk_during_staging_does_not_stop_services(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
+            root = Path(folder)
+            stack.enter_context(patch.object(install, 'INSTALL', root))
+            stack.enter_context(patch.object(install, 'UNITS', root))
+            stack.enter_context(patch.object(install.subprocess, 'run', return_value=types.SimpleNamespace(returncode=0)))
+            previous = root / 'release-old'
+            previous.mkdir()
+            (root / 'current').symlink_to(previous, target_is_directory=True)
+            for name in install.units():
+                (root / name).write_text(install.MARKER + 'old')
+            setup = types.SimpleNamespace(run=Mock(), write=Mock(side_effect=OSError('disk full')))
+            with self.assertRaisesRegex(OSError, 'disk full'):
+                install.activate(setup, root / 'release-new')
+            setup.run.assert_not_called()
+            self.assertEqual((root / 'current').resolve(), previous)
+            self.assertEqual(setup.write.call_count, 1)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Atomic Linux directory symlink replacement')
     def test_failed_upgrade_restores_previous_release_and_only_dns_services(self):
         with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
             root = Path(folder)
@@ -299,17 +415,32 @@ class InstallerTests(unittest.TestCase):
             stack.enter_context(patch.object(install.subprocess, 'run', return_value=types.SimpleNamespace(returncode=0)))
             previous = root / 'release-old'
             previous.mkdir()
-            (root / 'current').symlink_to(previous)
+            (root / 'current').symlink_to(previous, target_is_directory=True)
+            (root / 'release-new').mkdir()
             for name in install.units():
                 (root / name).write_text(install.MARKER + 'old')
-            setup = types.SimpleNamespace(run=Mock(), write=lambda path, value: path.write_text(value))
+            def write(path, value):
+                if path.parent == root:
+                    raise OSError('live rewrite forbidden')
+                path.write_text(value)
+            setup = types.SimpleNamespace(run=Mock(), write=write)
             with self.assertRaisesRegex(RuntimeError, 'test failure'):
                 install.activate(setup, root / 'release-new')
             self.assertEqual((root / 'current').resolve(), previous)
             for name in install.units():
                 self.assertEqual((root / name).read_text(), install.MARKER + 'old')
             self.assertNotIn('relay-cascade-exit.service', str(setup.run.call_args_list))
-            setup.run.assert_any_call('systemctl', 'start', install.AGH, install.WATCH)
+            for name in (install.AGH, install.WATCH):
+                setup.run.assert_any_call('systemctl', 'start', name)
+            def failing_reload(*args):
+                if args[1] == 'daemon-reload':
+                    raise RuntimeError('reload failed')
+            setup.run = Mock(side_effect=failing_reload)
+            with self.assertRaisesRegex(RuntimeError, 'Неполный откат DNS'):
+                install.activate(setup, root / 'release-new')
+            self.assertEqual((root / 'current').resolve(), previous)
+            for name in (install.AGH, install.WATCH):
+                setup.run.assert_any_call('systemctl', 'start', name)
 
 
 if __name__ == '__main__':

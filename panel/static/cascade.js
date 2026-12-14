@@ -1,8 +1,8 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let busy=false,current=null,loaded=false;
+let busy=false,current=null,loaded=false,refreshId=0;
 async function api(payload){
-  const response=await fetch('/control/api/cascade/'+(payload?'action':'state'),payload?{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':document.querySelector('meta[name="csrf"]').content},body:JSON.stringify(payload)}:{});
+  const response=await fetch('/control/api/cascade/'+(payload?'action':'state'),payload?{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':document.querySelector('meta[name="csrf"]').content},body:JSON.stringify(payload)}:{signal:AbortSignal.timeout(8000)});
   const result=await response.json();if(!response.ok)throw Error(result.error||'Запрос не выполнен');return result;
 }
 function renderDNS(state){
@@ -15,14 +15,16 @@ function renderDNS(state){
   let label;
   if(!state.enabled)label='Каскад выключен. Фильтрация не применяется.';
   else if(!connected)label=dns.enabled?'Нет связи с модулем. Фильтрация не подтверждена.':'На выходе нет связи с модулем DNS.';
+  else if(dns.status==='cleanup')label='Переключение DNS не завершено. Старые соединения могут идти по прежнему пути. Повторяю автоматически.';
   else if(!dns.enabled)label=dns.status==='active'?'Выключаю фильтр…':'Фильтр выключен.';
   else if(dns.status==='active')label='Фильтр работает.';
-  else if(dns.status==='degraded')label='Временно без фильтра. Повторная проверка автоматическая.';
+  else if(dns.status==='degraded')label='Временно без фильтра. Запросы через выход могут идти без шифрования. Повторная проверка автоматическая.';
   else label='Проверяю фильтр перед включением…';
   if(connected){
     const provider=dns.provider==='unfiltered'?'AdGuard DNS без блокировки':'AdGuard DNS';
     const list=dns.blocklist==='none'?'':' + HaGeZi '+(dns.blocklist==='pro-plus'?'Pro++':dns.blocklist);
     label+=' '+provider+list+'.';
+    if(dns.reported_at)label+=' Отчёт получен в '+new Date(dns.reported_at*1000).toLocaleTimeString()+'.';
   }
   $('cascade-dns-status').textContent=label;
 }
@@ -41,9 +43,25 @@ function render(state){
   $('cascade-enable').disabled=busy||!state.configured||state.enabled;
   $('cascade-disable').disabled=busy||!state.enabled;
 }
-async function refresh(){if(busy)return;try{render(await api());}catch(error){$('cascade-error').textContent=error.message;for(const button of document.querySelectorAll('.fc-main button'))button.disabled=true;}}
+async function refresh(){
+  if(busy)return;
+  const id=++refreshId;
+  const warning=$('cascade-refresh-error');
+  try{
+    const state=await api();
+    if(id!==refreshId)return;
+    render(state);
+    warning.textContent='';warning.hidden=true;
+  }catch(error){
+    if(id!==refreshId)return;
+    current=null;
+    $('cascade-dns-status').textContent='Нет связи с панелью. Состояние фильтра неизвестно.';
+    warning.textContent=error.message;warning.hidden=false;
+    for(const button of document.querySelectorAll('.fc-main button'))button.disabled=true;
+  }
+}
 async function act(payload,message){
-  if(busy)return;busy=true;if(current)render(current);$('cascade-error').textContent='';$('cascade-message').textContent='Выполняется…';
+  if(busy)return;busy=true;refreshId++;if(current)render(current);$('cascade-error').textContent='';$('cascade-message').textContent='Выполняется…';
   try{render(await api(payload));$('cascade-message').textContent=message;}
   catch(error){$('cascade-message').textContent='';$('cascade-error').textContent=error.message;}
   finally{busy=false;await refresh();}

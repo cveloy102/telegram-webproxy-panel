@@ -1,7 +1,8 @@
 """Run the pinned AdGuard binary with the real local HaGeZi snapshot and an isolated upstream.
 
 Usage: python3 tests/smoke_dns_resolver.py /path/to/AdGuardHome_linux_amd64.tar.gz /path/to/multi.txt
-No root, DNS from the host, or changes outside a temporary test directory.
+Or use --download to fetch both pinned inputs before running the isolated test.
+No root or changes outside a temporary test directory.
 """
 import hashlib
 import json
@@ -92,7 +93,9 @@ def smoke(archive, feed):
                     raise AssertionError('AGH did not pass the watchdog')
                 for tcp in (False, True):
                     before = len(upstream.requests)
-                    assert not original('telemetry.001-studio.com', tcp, target), 'HaGeZi was not applied'
+                    with patch.object(addon, 'answers', wraps=addon.answers) as parsed:
+                        assert not original('telemetry.001-studio.com', tcp, target), 'HaGeZi was not applied'
+                        assert parsed.call_args.args[0][3] & 15 == 3, 'Expected NXDOMAIN'
                     assert len(upstream.requests) == before, 'Blocked domain reached the upstream'
                     assert list(map(str, original('example.org', tcp, target))) == ['93.184.216.34']
                     assert len(upstream.requests) == before + 1, 'Expected uncached upstream answer'
@@ -110,6 +113,15 @@ def smoke(archive, feed):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 3:
+    if sys.argv[1:] == ['--download']:
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / 'agh.tar.gz'
+            filename, checksum = install.FEEDS['normal']
+            feed = Path(folder) / filename
+            installer.download(install.BINARY_URL, archive, install.BINARY_SHA)
+            installer.download(install.FEED + filename, feed, checksum)
+            smoke(archive, feed)
+    elif len(sys.argv) == 3:
+        smoke(Path(sys.argv[1]), Path(sys.argv[2]))
+    else:
         raise SystemExit(__doc__)
-    smoke(Path(sys.argv[1]), Path(sys.argv[2]))

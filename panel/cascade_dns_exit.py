@@ -35,36 +35,71 @@ def receive(sock, size, deadline):
     return data
 
 
+def read_name(data, offset):
+    """Return labels and the next wire offset, following bounded backward pointers."""
+    labels = []
+    end = None
+    limit = offset
+    length = 1
+    while offset < len(data):
+        size = data[offset]
+        offset += 1
+        if size == 0:
+            return tuple(labels), end or offset
+        if size >= 192 and offset < len(data):
+            pointer = ((size & 63) << 8) | data[offset]
+            if not 12 <= pointer < limit:
+                raise ValueError('Invalid DNS pointer')
+            end = end or offset + 1
+            offset = limit = pointer
+            continue
+        length += size + 1
+        if size > 63 or length > 255 or offset + size > len(data):
+            raise ValueError('Invalid DNS label')
+        labels.append(data[offset:offset+size].lower())
+        offset += size
+    raise ValueError('Incomplete DNS name')
+
+
 def answers(data, query):
-    """Check ID, QR/opcode/TC/rcode, echoed question and actual A records."""
+    """Accept only addresses belonging to this question or its CNAME chain."""
+    try:
+        return parse_answers(data, query)
+    except (ValueError, struct.error):
+        return []
+
+
+def parse_answers(data, query):
     if len(data) < len(query) or data[:2] != query[:2] or data[12:len(query)] != query[12:]:
         return []
     flags, questions, count = struct.unpack_from('!HHH', data, 2)
     if flags & 0xfa0f != 0x8000 or questions != 1 or count > 64:
         return []
-    result, offset = [], len(query)
+    name, offset = read_name(data, 12)
+    if offset + 4 != len(query):
+        return []
+    offset += 4
+    addresses, aliases = {}, {}
     for _ in range(count):
-        while offset < len(data):
-            size = data[offset]
-            offset += 1
-            if size == 0:
-                break
-            if size >= 192:
-                offset += 1
-                break
-            if size > 63:
-                return []
-            offset += size
-        if offset + 10 > len(data):
-            return []
+        owner, offset = read_name(data, offset)
         kind, cls, _, size = struct.unpack_from('!HHIH', data, offset)
         offset += 10
         if offset + size > len(data):
             return []
         if (kind, cls, size) == (1, 1, 4):
-            result.append(ipaddress.IPv4Address(data[offset:offset+4]))
+            addresses.setdefault(owner, []).append(ipaddress.IPv4Address(data[offset:offset+4]))
+        elif (kind, cls) == (5, 1):
+            target, end = read_name(data, offset)
+            if end != offset + size or aliases.setdefault(owner, target) != target:
+                return []
         offset += size
-    return result
+    seen = set()
+    while name in aliases:
+        if name in seen or name in addresses:
+            return []
+        seen.add(name)
+        name = aliases[name]
+    return addresses.get(name, [])
 
 
 def lookup(name, tcp, target=(EXIT, DNS_PORT), timeout=2):
@@ -112,26 +147,26 @@ def inet_tables():
 
 def owned(tables, name, marker):
     if name not in tables:
-        return False
+        return None
     contents = json.loads(nft('-j', 'list', 'table', 'inet', name))['nftables']
     if not any(item.get('chain', {}).get('name') == marker for item in contents):
         raise RuntimeError(f'Конфликт таблицы {name}, чужие правила не изменены.')
-    return True
+    return contents
 
 
 def snapshot():
     """Never re-render or flush the live WireGuard firewall. Own two tagged rules only."""
     tables = inet_tables()
     managed = owned(tables, TABLE, 'relay_dns_v1')
-    handles = {}
+    handles = []
     if BASE in tables:
         rows = json.loads(nft('-j', '-a', 'list', 'chain', 'inet', BASE, 'input_guard'))['nftables']
         for item in rows:
             rule = item.get('rule', {})
             for protocol in ('udp', 'tcp'):
                 if rule.get('comment') == OWNER + '-' + protocol:
-                    handles[protocol] = int(rule['handle'])
-    return BASE in tables and GUARD in tables, managed, handles
+                    handles.append(int(rule['handle']))
+    return tables, managed, handles
 
 
 def via_tunnel(protocol):
@@ -143,14 +178,14 @@ def accept_rule(protocol):
     return f'insert rule inet {BASE} input_guard {via_tunnel(protocol)} accept comment "{OWNER}-{protocol}"'
 
 
-def protect(enabled):
+def guard_rules(enabled, tables):
     """Cover the listener lifetime, even before activation or if the watchdog dies.
 
     Linux can receive the private destination on another interface. Neither
     that nor an established direct connection may bypass the tunnel check.
     """
     chain = 'relay_dns_guard_v1'
-    present = owned(inet_tables(), GUARD, chain)
+    present = owned(tables, GUARD, chain)
     lines = [f'delete table inet {GUARD}'] if present else []
     if enabled:
         lines += [f'create table inet {GUARD}',
@@ -161,52 +196,58 @@ def protect(enabled):
             lines += [f'{prefix} iifname "lo" ip saddr {EXIT} {target} return',
                       f'{prefix} {via_tunnel(protocol)} return',
                       f'{prefix} {target} drop']
+    return lines
+
+
+def protect(enabled):
+    lines = guard_rules(enabled, inet_tables())
     if lines:
         commit('\n'.join(lines) + '\n')
 
 
-def transaction(enabled, base, managed, handles):
+def transaction(enabled, tables, managed, handles):
+    # Reinstall the entire DNS policy in one atomic batch, even on renewal.
+    # A surviving chain name or comment does not prove its contents are correct.
     lines = []
-    if not enabled:
-        if managed:
-            lines.append(f'delete table inet {TABLE}')
-        lines.extend(f'delete rule inet {BASE} input_guard handle {handle}' for handle in handles.values())
-    else:
-        if not base:
+    if managed is not None:
+        lines.append(f'delete table inet {TABLE}')
+    lines.extend(f'delete rule inet {BASE} input_guard handle {handle}' for handle in handles)
+    if enabled:
+        if BASE not in tables:
             raise RuntimeError('Нет защитной таблицы выходного узла.')
-        if not managed:
-            lines += [
-                f'create table inet {TABLE}',
-                f'add set inet {TABLE} healthy {{ type ipv4_addr; flags timeout; timeout {LEASE}s; }}',
-                f'add chain inet {TABLE} relay_dns_v1 {{ type nat hook prerouting priority dstnat; policy accept; }}',
-            ]
-            for protocol in ('udp', 'tcp'):
-                lines.append(f'add rule inet {TABLE} relay_dns_v1 iifname "{INTERFACE}" ip saddr @healthy '
-                             f'ip daddr {{ {", ".join(TARGETS)} }} {protocol} dport 53 dnat ip to {EXIT}:{DNS_PORT}')
+        lines += guard_rules(True, tables)
+        lines += [
+            f'create table inet {TABLE}',
+            f'add set inet {TABLE} healthy {{ type ipv4_addr; flags timeout; timeout {LEASE}s; }}',
+            f'add chain inet {TABLE} relay_dns_v1 {{ type nat hook prerouting priority dstnat; policy accept; }}',
+        ]
         for protocol in ('udp', 'tcp'):
-            if protocol not in handles:
-                lines.append(accept_rule(protocol))
-        # One atomic transaction: the set is never left empty between renewals.
-        lines.extend([f'flush set inet {TABLE} healthy',
-                      f'add element inet {TABLE} healthy {{ {ENTRY} timeout {LEASE}s }}'])
+            lines.append(f'add rule inet {TABLE} relay_dns_v1 iifname "{INTERFACE}" ip saddr @healthy '
+                         f'ip daddr {{ {", ".join(TARGETS)} }} {protocol} dport 53 dnat ip to {EXIT}:{DNS_PORT} '
+                         f'comment "{OWNER}-{protocol}"')
+            lines.append(accept_rule(protocol))
+        lines.append(f'add element inet {TABLE} healthy {{ {ENTRY} timeout {LEASE}s }}')
     return '\n'.join(lines) + '\n' if lines else ''
 
 
-def clear_redirects():
-    """Best-effort removal of existing owned DNAT flows, never all DNS or all connections."""
+def clear_flows(enabling):
+    """Clear only the previous path after switching, including same-port UDP."""
+    complete = True
     for protocol in ('udp', 'tcp'):
         for target in TARGETS:
+            reply, port = (target, 53) if enabling else (EXIT, DNS_PORT)
             try:
                 result = subprocess.run(['conntrack', '-D', '-f', 'ipv4', '-p', protocol,
                     '--orig-src', ENTRY, '--orig-dst', target, '--dport', '53',
-                    '--reply-src', EXIT, '--reply-port-src', str(DNS_PORT)],
+                    '--reply-src', reply, '--reply-port-src', str(port)],
                     capture_output=True, text=True, timeout=1)
-                if result.returncode and '0 flow entries' not in result.stderr:
-                    logging.warning('DNS: для старых соединений может потребоваться повтор запроса.')
-                    return
+                if not result.returncode or (result.returncode == 1 and '0 flow entries' in result.stderr):
+                    continue
             except (OSError, subprocess.TimeoutExpired):
-                logging.warning('DNS: очистка старых DNS-соединений недоступна.')
-                return
+                pass
+            logging.warning('DNS: не завершена очистка %s для %s, повторим.', protocol, target)
+            complete = False
+    return complete
 
 
 def commit(script, deadline=None):
@@ -216,28 +257,41 @@ def commit(script, deadline=None):
     nft('-f', '-', script=script)
 
 
-def apply(enabled, deadline=None):
-    base, managed, handles = snapshot()
-    script = transaction(enabled, base, managed, handles)
+def apply(enabled, deadline=None, *, switching=True):
+    tables, managed, handles = snapshot()
+    script = transaction(enabled, tables, managed, handles)
     if script:
         commit(script, deadline)
-        if not enabled and managed:
-            clear_redirects()
+    if enabled:
+        # A partial reload or an expired lease could have allowed direct flows.
+        tags = {row['rule'].get('comment') for row in managed or [] if 'rule' in row}
+        leased = any(row.get('set', {}).get('elem') for row in managed or [])
+        if not switching and leased and tags == {OWNER + '-udp', OWNER + '-tcp'}:
+            return True
+    return clear_flows(enabled)
+
+
+def revoke(status):
+    return status if apply(False) else 'cleanup'
 
 
 def cycle(status, settings):
     # Never renew on a stale grant after a stalled health check or nft call.
     deadline = time.monotonic() + POLL
-    allowed = poll(status, settings['provider'], settings['blocklist'])
+    provider, blocklist = settings['provider'], settings['blocklist']
+    allowed = poll(None, provider, blocklist)
     if not allowed:
-        if status != 'idle':
-            apply(False)
-        return 'idle'
-    if not healthy():
-        apply(False)
-        return 'degraded'
-    apply(True, deadline)
-    return 'active'
+        new = 'idle' if status == 'idle' else revoke('idle')
+    elif not healthy():
+        new = revoke('degraded')
+    else:
+        ready = apply(True, deadline, switching=status != 'active')
+        new = 'active' if ready else 'cleanup'
+    # Confirm the outcome only after nft and conntrack have completed.
+    if not poll(new, provider, blocklist) and allowed and new in ('active', 'cleanup'):
+        new = revoke('idle')
+        poll(new, provider, blocklist)
+    return new
 
 
 def watch():
@@ -248,15 +302,20 @@ def watch():
         if status == 'active' and time.monotonic() - renewed >= LEASE:
             status = 'degraded'
         try:
+            started = time.monotonic()
             new = cycle(status, settings)
             if new == 'active':
-                renewed = time.monotonic()
+                renewed = started
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-            new = 'degraded'
+            new = 'cleanup'
             try:
-                apply(False)
+                new = revoke('degraded')
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                 # If nft or the watchdog itself fails, the kernel lease still expires.
+                pass
+            try:
+                poll(new, settings['provider'], settings['blocklist'])
+            except OSError:
                 pass
         if new != status:
             logging.warning('Состояние DNS-фильтра: %s', new)

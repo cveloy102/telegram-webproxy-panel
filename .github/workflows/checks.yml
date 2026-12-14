@@ -58,6 +58,8 @@ jobs:
         run: sudo /usr/bin/python3 tests/smoke_cascade_restart.py
       - name: Isolated real cascade routing and outage protection
         run: sudo /usr/bin/python3 tests/smoke_cascade.py
+      - name: Pinned AdGuard Home and HaGeZi with isolated DNS upstream
+        run: python3 tests/smoke_dns_resolver.py --download
       - name: Upgrade pinned pre-AWG release and preserve its existing users
         run: sudo --preserve-env=GITHUB_ACTIONS /usr/bin/python3 tests/smoke_legacy_upgrade.py
       - name: Roll back a failed addition of both missing protocols

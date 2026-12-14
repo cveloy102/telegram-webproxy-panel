@@ -1,6 +1,6 @@
 """Opt-in module for an EXISTING exit. Never reconfigure WireGuard or the entry."""
-import fcntl
 import json
+import logging
 import os
 from pathlib import Path
 import platform
@@ -140,11 +140,17 @@ def prepare(setup, source, release, work, provider, blocklist):
               '-c', str(release / 'AdGuardHome.yaml'), '-w', str(work))
 
 
-def replace_link(target):
-    pending = INSTALL / 'next'
-    pending.unlink(missing_ok=True)
-    pending.symlink_to(target)
-    pending.replace(INSTALL / 'current')
+def prune_releases(current, previous):
+    """Keep the live release, its rollback target and any unrecognized directories."""
+    for path in INSTALL.glob('release-*'):
+        if path in (current, previous) or path.is_symlink() or not path.is_dir():
+            continue
+        marker = path / '.relay-dns-release'
+        try:
+            if marker.is_file() and not marker.is_symlink() and marker.read_text() == MARKER:
+                shutil.rmtree(path)
+        except OSError as error:
+            logging.warning('Не удалось удалить старую версию DNS %s: %s', path, error)
 
 
 def verify_resolver():
@@ -164,7 +170,8 @@ def activate(setup, release):
     if (previous and previous.parent != INSTALL) or (link.exists() and not previous):
         raise RuntimeError('Путь модуля DNS занят другой установкой.')
     old = {}
-    for name in units():
+    desired = units()
+    for name in desired:
         path = UNITS / name
         if path.is_symlink() or (path.exists() and not path.read_text().startswith(MARKER)):
             raise RuntimeError('Чужая служба ' + name + ' не изменена.')
@@ -178,36 +185,66 @@ def activate(setup, release):
         setup.run('systemctl', *args)
     enabled = [name for name in old if subprocess.run(['systemctl', 'is-enabled', '--quiet', name]).returncode == 0]
     active = [name for name in old if subprocess.run(['systemctl', 'is-active', '--quiet', name]).returncode == 0]
+    # Stage on each target filesystem. Rollback uses rename, not a second write
+    # to a possibly full disk. Do not stop a working service until staging succeeds.
+    stage = Path(tempfile.mkdtemp(prefix='.relay-dns-', dir=UNITS))
+    failures = []
     try:
-        if previous:
-            ctl('stop', WATCH)
-            ctl('stop', AGH)
-        replace_link(release)
-        for name, unit in units().items():
-            setup.write(UNITS / name, unit)
-        ctl('daemon-reload')
-        ctl('start', AGH)
-        verify_resolver()
-        ctl('start', WATCH)
-        ctl('is-active', '--quiet', WATCH)
-        ctl('enable', AGH, WATCH)
-    except BaseException:
-        for name in (WATCH, AGH):
-            subprocess.run(['systemctl', 'disable', '--now', name], capture_output=True)
-            if name in old:
-                setup.write(UNITS / name, old[name])
-            else:
-                (UNITS / name).unlink(missing_ok=True)
-        if previous:
-            replace_link(previous)
-        else:
-            link.unlink(missing_ok=True)
-        ctl('daemon-reload')
-        if enabled:
-            ctl('enable', *enabled)
-        if active:
-            ctl('start', *active)
-        raise
+        with tempfile.TemporaryDirectory(prefix='.switch-', dir=INSTALL) as folder:
+            pending, original = Path(folder) / 'new', Path(folder) / 'old'
+            pending.symlink_to(release, target_is_directory=True)
+            if previous:
+                original.symlink_to(previous, target_is_directory=True)
+            for name, unit in desired.items():
+                setup.write(stage / name, unit)
+                if name in old:
+                    os.link(UNITS / name, stage / (name + '.old'))
+            try:
+                if previous:
+                    ctl('stop', WATCH)
+                    ctl('stop', AGH)
+                pending.replace(link)
+                for name in desired:
+                    (stage / name).replace(UNITS / name)
+                ctl('daemon-reload')
+                ctl('start', AGH)
+                verify_resolver()
+                ctl('start', WATCH)
+                ctl('is-active', '--quiet', WATCH)
+                ctl('enable', AGH, WATCH)
+            except BaseException as error:
+                def attempt(fn, *args, **kwargs):
+                    try:
+                        fn(*args, **kwargs)
+                    except Exception as failure:
+                        failures.append(f'{fn.__name__} {args}: {failure}')
+
+                for name in (WATCH, AGH):
+                    attempt(ctl, 'stop', name)
+                    if name not in enabled:
+                        attempt(ctl, 'disable', name)
+                if previous:
+                    attempt(original.replace, link)
+                else:
+                    attempt(link.unlink, missing_ok=True)
+                for name in desired:
+                    if name in old:
+                        attempt((stage / (name + '.old')).replace, UNITS / name)
+                    else:
+                        attempt((UNITS / name).unlink, missing_ok=True)
+                attempt(ctl, 'daemon-reload')
+                for name in enabled:
+                    attempt(ctl, 'enable', name)
+                for name in active:
+                    attempt(ctl, 'start', name)
+                if failures:
+                    raise RuntimeError(f'{error}. Неполный откат DNS. Каталог {stage}. ' +
+                                       ' / '.join(failures)) from error
+                raise
+    finally:
+        if not failures:
+            shutil.rmtree(stage, ignore_errors=True)
+    prune_releases(release, previous)
 
 
 def install(setup, source):
@@ -225,6 +262,7 @@ def install(setup, source):
     blocklist = LISTS[int(setup.choose(choices))]
     if setup.ask('Установить или обновить модуль DNS? да / нет', 'нет', setup.yes_no) != 'да':
         return
+    import fcntl
     with setup.open_install_lock() as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         setup.run('systemctl', 'is-active', '--quiet', 'relay-cascade-exit')
@@ -242,6 +280,7 @@ def install(setup, source):
             release = Path(tempfile.mkdtemp(prefix='release-', dir=INSTALL))
             try:
                 prepare(setup, source, release, Path(temporary), provider, blocklist)
+                (release / '.relay-dns-release').write_text(MARKER)
                 release.chmod(0o755)
                 activate(setup, release)
             except BaseException:

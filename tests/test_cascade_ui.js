@@ -7,7 +7,7 @@ node('cascade-pair').elements=[node('cascade-reply')];
 const buttons=['cascade-test','cascade-enable','cascade-disable','cascade-dns-toggle'].map(node);
 let unavailable=false,state={enabled:false,configured:true,name:'Norway',host:'138.16.143.97',port:51821,pairing:{schema:1,ru_public_key:'public'},handshake:0};
 const posts=[];
-const context=vm.createContext({document:{getElementById:node,querySelector:()=>node('csrf'),querySelectorAll:()=>buttons},console,Date,confirm:()=>true,setInterval(){},fetch:async(url,request)=>{
+const context=vm.createContext({document:{getElementById:node,querySelector:()=>node('csrf'),querySelectorAll:()=>buttons},console,Date,AbortSignal,confirm:()=>true,setInterval(){},fetch:async(url,request)=>{
   if(unavailable)throw Error('unavailable');
   if(request.method==='POST')posts.push([url,request.headers['X-CSRF-Token'],JSON.parse(request.body)]);
   return {ok:true,json:async()=>state};
@@ -41,10 +41,23 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,'../panel/static/cascade.js'
   toggle.click();
   await new Promise(setImmediate);
   assert.deepEqual(posts,[['/control/api/cascade/action','csrf',{op:'dns_filter',enabled:true}]]);
-  state.dns_filter={...state.dns_filter,status:'active',enabled:true};
+  state.dns_filter={...state.dns_filter,status:'active',enabled:true,reported_at:1234567890};
   await vm.runInContext('refresh()',context);
   assert.equal(toggle['aria-pressed'],'true');
   assert.match(node('cascade-dns-status').textContent,/работает/);
+  assert.match(node('cascade-dns-status').textContent,/Отчёт получен/);
+  node('cascade-error').textContent='action failed';
+  unavailable=true;await vm.runInContext('refresh()',context);
+  assert.match(node('cascade-dns-status').textContent,/неизвестно/);
+  assert.match(node('cascade-refresh-error').textContent,/unavailable/);
+  unavailable=false;await vm.runInContext('refresh()',context);
+  assert.equal(node('cascade-refresh-error').textContent,'');
+  assert.equal(node('cascade-error').textContent,'action failed');
+  assert.match(node('cascade-dns-status').textContent,/работает/);
+  state.dns_filter.status='cleanup';state.dns_filter.enabled=false;
+  await vm.runInContext('refresh()',context);
+  assert.match(node('cascade-dns-status').textContent,/не завершено/);
+  state.dns_filter.enabled=true;
   state.dns_filter.status='degraded';
   await vm.runInContext('refresh()',context);
   assert.match(node('cascade-dns-status').textContent,/Временно без фильтра/);
@@ -56,6 +69,6 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,'../panel/static/cascade.js'
   assert.deepEqual(posts[1],['/control/api/cascade/action','csrf',{op:'dns_filter',enabled:false}]);
   unavailable=true;await vm.runInContext('refresh()',context);
   for(const button of buttons)assert.equal(button.disabled,true);
-  assert.match(node('cascade-error').textContent,/unavailable/);
+  assert.match(node('cascade-refresh-error').textContent,/unavailable/);
   console.log('PASS: cascade state locks, preserved edits/errors and unavailable-service protection');
 })().catch(error=>{console.error(error);process.exitCode=1;});
