@@ -45,7 +45,8 @@ def file_config():
         # The installer atomically publishes a root-managed, bounded, non-secret
         # file. The panel loads it on the next request without a process restart.
         with os.fdopen(os.open(PANEL_CONFIG_PATH, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
-            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o640:
                 return "", ""
             raw = f.read(1025)
             if len(raw) > 1024:
@@ -144,7 +145,17 @@ def register(app, authorized, csrf):
     @app.get("/control/buferturn")
     def buferturn_home():
         if not authorized():
-            return redirect("/control/")
+            response = redirect("/control/")
+            local = ("127.0.0.1", "::1")
+            peer = request.environ.get("werkzeug.proxy_fix.orig", {}).get("REMOTE_ADDR", request.remote_addr)
+            forwarded = any(name.lower() == "forwarded" or name.lower().startswith("x-forwarded-")
+                            for name in request.headers.keys())
+            # Loopback-only deployment probe: confirm the running worker, not
+            # its files on disk. Report the mode only, never addresses or values.
+            if peer in local and request.remote_addr in local and not forwarded:
+                override = any(key in os.environ for key in ("RELAY_BUFER_ADDRESS", "RELAY_BUFER_SOCKET"))
+                response.headers["X-Relay-Bufer-Config"] = "manual" if override else "file-v1"
+            return response
         return render_template("buferturn.html", csrf=csrf(), installed=config() is not None)
 
     def perform(action):

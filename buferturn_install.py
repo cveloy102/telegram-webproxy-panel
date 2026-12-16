@@ -139,12 +139,40 @@ def reserve_files(domain):
     return marker
 
 
-def preflight(setup, domain, ip):
+def panel_mode(panel_domain):
+    try:
+        with contextlib.closing(http.client.HTTPConnection("127.0.0.1", 8082, timeout=4)) as conn:
+            conn.request("GET", "/control/buferturn", headers={"Host": panel_domain, "Connection": "close"})
+            with conn.getresponse() as response:
+                if response.status != 302 or response.getheader("Location") != "/control/":
+                    return None
+                return response.getheader("X-Relay-Bufer-Config")
+    except (OSError, http.client.HTTPException):
+        return None
+
+
+def require_panel(panel_domain):
+    mode = panel_mode(panel_domain)
+    if mode == "manual":
+        raise RuntimeError("Запущенная панель уже использует ручную настройку BuferTURN. Установщик её не заменит.")
+    if mode != "file-v1":
+        raise RuntimeError("Запущенная панель не подтвердила поддержку BuferTURN. Сначала обнови или проверь саму панель отдельно.")
+
+
+def require_free_units():
+    for unit in UNIT_NAMES:
+        status = call("systemctl", "show", "--property=LoadState", "--value", unit, check=False)
+        if status is None or status.stdout.strip() != b"not-found":
+            raise RuntimeError("Служба с именем " + unit + " уже существует или её состояние неясно. Установщик её не меняет.")
+
+
+def preflight(setup, domain, ip, panel_domain):
     try:
         if "FILE_CONFIG_VERSION = 1" not in CURRENT.read_text(encoding="utf-8").splitlines():
             raise ValueError
     except (OSError, ValueError):
         raise RuntimeError("Версия панели ещё не умеет добавлять BuferTURN без перезапуска. Сначала обнови саму панель отдельно.") from None
+    require_panel(panel_domain)
     if not CADDY.is_file() or not SITE.parent.is_dir() or not ok("systemctl", "is-active", "--quiet", "caddy"):
         raise RuntimeError("Сначала нужен работающий Caddy панели с отдельными сайтами.")
     if not ok(PYTHON, "-c", "import ensurepip"):
@@ -154,6 +182,7 @@ def preflight(setup, domain, ip):
     if any(conflict(host, domain) for host in hosts(caddy_adapt())):
         raise RuntimeError("Этот HTTPS-домен уже обслуживается Caddy. Выбери отдельное имя.")
     marker = reserve_files(domain)
+    require_free_units()
     account(exists(MARKER), create=False)
     return marker
 
@@ -259,16 +288,27 @@ def site_text(template, domain):
     return template.replace("buferturn.example.com", domain).encode()
 
 
-def install(setup, source, domain, ip):
+def publish_release(release, directories):
+    # mkdir is exclusive. Unlike rename(source, destination), it cannot
+    # silently replace an empty directory created by a concurrent operator.
+    RELAY.mkdir(mode=0o755)
+    directories.append(RELAY)
+    RELAY.chmod(0o755)
+    for child in release.iterdir():
+        child.rename(RELAY / child.name)
+
+
+def install(setup, source, domain, ip, panel_domain):
     domain = setup.domain_name(domain)
     if exists(PANEL_CONFIG):
         if installed() and read_config(MARKER)["domain"] == domain:
+            require_panel(panel_domain)
             if not all(ok("systemctl", "is-active", "--quiet", unit) for unit in (RELAY_UNIT, SOCKET_UNIT)):
                 raise RuntimeError("BuferTURN уже настроен, но служба не отвечает. Проверь отдельные службы BuferTURN.")
             print("BuferTURN уже настроен. Ничего не изменено.")
             return
         raise RuntimeError("Настройка BuferTURN уже есть. Установщик не переносит ленты между доменами.")
-    marker = preflight(setup, domain, ip)
+    marker = preflight(setup, domain, ip, panel_domain)
     resume = exists(MARKER)
     template = source / "deploy/buferturn"
     files, directories = [], []
@@ -310,13 +350,13 @@ def install(setup, source, domain, ip):
                 SETTINGS.chmod(0o750)
                 add_file(MARKER, json.dumps(marker).encode(), mode=0o600)
             account(resume)
-            release.rename(RELAY)
-            directories.append(RELAY)
+            publish_release(release, directories)
             ADMIN.mkdir(mode=0o755)
             directories.append(ADMIN)
             ADMIN.chmod(0o755)
             put(ADMIN / "admission.py", (template / "admission.py").read_bytes())
             unit_dir = template / "systemd"
+            require_free_units()
             put(UNITS / RELAY_UNIT, (RELAY / "server/deploy/buferturn.service").read_bytes())
             for unit in (HELPER_UNIT, SOCKET_UNIT):
                 put(UNITS / unit, (unit_dir / unit).read_bytes())

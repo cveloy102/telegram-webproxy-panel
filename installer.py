@@ -737,7 +737,7 @@ def add_buferturn(existing,args,options=None):
     print('  BuferTURN: https://'+options['buferturn_domain']+' · отдельная служба; VPN и СВАЛКА без перезапуска.')
     if ask('Добавить BuferTURN? да / нет','нет',yes_no)!='да':
         raise Cancelled()
-    install(sys.modules[__name__],args.source.resolve(),options['buferturn_domain'],existing['ip'])
+    install(sys.modules[__name__],args.source.resolve(),options['buferturn_domain'],existing['ip'],existing['domain'])
 
 
 def main():
@@ -880,7 +880,7 @@ def main():
         if requested_buferturn:
             from buferturn_install import install
             try:
-                install(sys.modules[__name__],args.source.resolve(),requested_buferturn,options['ip'])
+                install(sys.modules[__name__],args.source.resolve(),requested_buferturn,options['ip'],options['domain'])
             except (OSError,ValueError,RuntimeError) as error:
                 raise RuntimeError('Панель установлена и работает, BuferTURN не добавлен: '+str(error)) from None
 

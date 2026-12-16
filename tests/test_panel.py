@@ -361,6 +361,26 @@ class PanelTests(unittest.TestCase):
             self.assertEqual(call.call_args.args[:3],('POST','/api/collections/users/records',
                 {'email':'a@example.com','password':'long-enough','passwordConfirm':'long-enough','verified':True}))
 
+    def test_buferturn_installer_mode_probe_is_direct_only(self):
+        from unittest.mock import patch
+        route='/control/buferturn'
+        url='https://proxy.example.com'
+        header='X-Relay-Bufer-Config'
+        with patch.dict(os.environ,{},clear=False):
+            os.environ.pop('RELAY_BUFER_ADDRESS',None)
+            os.environ.pop('RELAY_BUFER_SOCKET',None)
+            self.assertEqual(self.client.get(route,base_url=url).headers.get(header),'file-v1')
+            with patch.dict(os.environ,{'RELAY_BUFER_ADDRESS':'https://manual.example.com'}):
+                direct=self.client.get(route,base_url=url)
+                self.assertEqual(direct.headers.get(header),'manual')
+                self.assertNotIn('manual.example.com',direct.text)
+                forwarded=self.client.get(route,base_url=url,headers={'X-Forwarded-For':'127.0.0.1'})
+                self.assertNotIn(header,forwarded.headers)
+                other_prefix=self.client.get(route,base_url=url,headers={'X-Forwarded-Proto':'https'})
+                self.assertNotIn(header,other_prefix.headers)
+                remote=self.client.get(route,base_url=url,environ_overrides={'REMOTE_ADDR':'192.0.2.30'})
+                self.assertNotIn(header,remote.headers)
+
     def test_buferturn_owner_routes_and_digest_only_contract(self):
         from unittest.mock import patch
         from contextlib import contextmanager
