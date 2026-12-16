@@ -1,0 +1,38 @@
+#fsociety-preview .buferturn-page [hidden] {display:none!important}
+#fsociety-preview .buferturn-page .bt-section {
+    display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.35fr); align-items:start; gap:14px 24px
+}
+#fsociety-preview .buferturn-page form,
+#fsociety-preview .buferturn-page #bt-issue-controls,
+#fsociety-preview .buferturn-page #bt-issue-here,
+#fsociety-preview .buferturn-page #bt-manual,
+#fsociety-preview .buferturn-page #bt-issue-offline,
+#fsociety-preview .buferturn-page #bt-create-offline,
+#fsociety-preview .buferturn-page #bt-recovery {display:grid; gap:8px; max-width:540px}
+#fsociety-preview .buferturn-page input:not([type="checkbox"]),
+#fsociety-preview .buferturn-page select {min-height:44px; width:100%; min-width:0; max-width:540px; padding:8px 10px}
+#fsociety-preview .buferturn-page button {min-height:44px; justify-self:start; white-space:normal}
+#fsociety-preview .buferturn-page .bt-key-actions {display:flex; flex-wrap:wrap; gap:8px}
+#fsociety-preview .buferturn-page #bt-manual-entry {
+    box-sizing:border-box; width:100%; min-width:0; min-height:44px; resize:none;
+    padding:10px; font:inherit; color:inherit; background:var(--fc-panel); border:1px solid var(--fc-line)
+}
+#fsociety-preview .buferturn-page #bt-manual-entry:focus-visible {outline:2px solid var(--fc-red); outline-offset:2px}
+#fsociety-preview .buferturn-page .bt-check {display:flex; align-items:center; gap:8px; min-height:44px}
+#fsociety-preview .buferturn-page code {
+    display:block; min-width:0; padding:10px; overflow-wrap:anywhere; max-width:540px;
+    border:1px solid var(--fc-line); background:var(--fc-panel); user-select:all
+}
+#fsociety-preview #bt-result {grid-column:2}
+#fsociety-preview #bt-result > * {margin-block:8px}
+#fsociety-preview #bt-error:empty {display:none}
+#fsociety-preview #bt-error {color:var(--fc-red); font-weight:600}
+#fsociety-preview .buferturn-page details.bt-section {display:block}
+#fsociety-preview .buferturn-page details summary {cursor:pointer}
+@media (max-width:720px) {
+    #fsociety-preview .buferturn-page .bt-section {grid-template-columns:minmax(0,1fr)}
+    #fsociety-preview #bt-result {grid-column:1}
+}
+@media print {
+    #fsociety-preview .buferturn-page #bt-create,#fsociety-preview .buferturn-page #bt-result {display:none!important}
+}

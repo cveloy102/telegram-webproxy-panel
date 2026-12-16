@@ -230,15 +230,22 @@ def valid_email(value):
 COMPONENTS=(('hy2_domain','Hysteria 2','VPN для телефона и компьютера','hysteria_install'),
             ('awg_domain','AmneziaWG 3.1','VPN, устойчивый к блокировкам','amnezia_install'),
             ('qwdtt_domain','qWDTT','VPN через звонки VK, для AutoTurn','qwdtt_install'),
-            ('svalka_domain','СВАЛКА','синхронизация дел и напоминаний','svalka_install'))
+            ('svalka_domain','СВАЛКА','синхронизация дел и напоминаний','svalka_install'),
+            ('buferturn_domain','BuferTURN','общий буфер обмена, по желанию','buferturn_install'))
 # Fields a component owns: removed together when it is left out at the check step.
-OWNED={'hy2_domain':('hy2_domain','hy2_port'),'awg_domain':('awg_domain','awg_port'),'qwdtt_domain':('qwdtt_domain','qwdtt_port'),'svalka_domain':('svalka_domain',)}
+OWNED={'hy2_domain':('hy2_domain','hy2_port'),'awg_domain':('awg_domain','awg_port'),'qwdtt_domain':('qwdtt_domain','qwdtt_port'),'svalka_domain':('svalka_domain',),'buferturn_domain':('buferturn_domain',)}
 
 
 def domain_rule(options,field):
     """The same domain rules as the questions: Hysteria and СВАЛКА need names of their own."""
     def valid(value):
         value=domain_name(value)
+        if field=='buferturn_domain':
+            reserved=('domain','hy2_domain','awg_domain','qwdtt_domain','svalka_domain')
+            if value in {options.get(key) for key in reserved}:
+                raise ValueError('У BuferTURN должен быть отдельный HTTPS-домен.')
+        elif value==options.get('buferturn_domain'):
+            raise ValueError('Этот домен уже выбран для BuferTURN. Используй разные домены.')
         if field=='hy2_domain' and value in (options['domain'],options.get('svalka_domain')):
             raise ValueError('Для Hysteria нужен свой поддомен, например hy2.example.com.')
         if field=='svalka_domain' and value in (options['domain'],options.get('hy2_domain'),options.get('awg_domain')):
@@ -312,10 +319,12 @@ def new_options():
 
 
 def missing_components(options):
-    return [item for item in COMPONENTS if not options.get(item[0])]
+    from buferturn_install import installed as buferturn_installed
+    return [item for item in COMPONENTS if not options.get(item[0])
+            and (item[0]!='buferturn_domain' or not buferturn_installed())]
 
 
-def optional_protocols(options):
+def optional_protocols(options, *, separate_buferturn=False):
     """Pick the components to add from a numbered list, then ask only their details. Returns the added fields."""
     missing=missing_components(options)
     if not missing:return []
@@ -324,7 +333,10 @@ def optional_protocols(options):
         numbers=value.replace(',',' ').split()
         if not all(n.isascii() and n.isdecimal() and 1<=int(n)<=len(missing) for n in numbers):
             raise ValueError('Введи номера из списка через пробел, например 1 2, или нажми Enter.')
-        return sorted({int(n) for n in numbers})
+        result=sorted({int(n) for n in numbers})
+        if separate_buferturn and len(result)>1 and any(missing[n-1][0]=='buferturn_domain' for n in result):
+            raise ValueError('На рабочей панели добавляй BuferTURN отдельно от остальных компонентов.')
+        return result
     picked=ask('  Номера через пробел, можно добавить и позже','',valid)
     added=[]
     for number in picked:
@@ -439,10 +451,10 @@ def preflight(existing,clean=True):
         for port in (80,443,2398,8888,8080,8081,8082):
             check_tcp_port(port)
 
-def packages():
+def packages(extra=()):
     env={**os.environ,'DEBIAN_FRONTEND':'noninteractive'}
     run('apt-get','update',env=env)
-    run('apt-get','-o','Dpkg::Options::=--force-confold','install','-y','--no-install-recommends','ca-certificates','curl','build-essential','golang-go','libssl-dev','zlib1g-dev','nftables','kmod','iproute2','wireguard-tools','conntrack','patch','caddy','python3-flask','python3-qrcode','python3-pil','gunicorn','python3-yaml','age','rclone',env=env)
+    run('apt-get','-o','Dpkg::Options::=--force-confold','install','-y','--no-install-recommends','ca-certificates','curl','build-essential','golang-go','libssl-dev','zlib1g-dev','nftables','kmod','iproute2','wireguard-tools','conntrack','patch','caddy','python3-flask','python3-qrcode','python3-pil','gunicorn','python3-yaml','age','rclone',*extra,env=env)
 
 def users():
     import pwd
@@ -640,6 +652,7 @@ def summary(options,existing=None):
     if options.get('awg_domain'):rows.append(('AmneziaWG',options['awg_domain']+', UDP-порт '+str(options['awg_port']),'awg_domain'))
     if options.get('qwdtt_domain'):rows.append(('qWDTT',options['qwdtt_domain']+', порт '+str(options['qwdtt_port'])+' UDP и TCP','qwdtt_domain'))
     if options.get('svalka_domain'):rows.append(('СВАЛКА',options['svalka_domain'],'svalka_domain'))
+    if options.get('buferturn_domain'):rows.append(('BuferTURN','https://'+options['buferturn_domain'],'buferturn_domain'))
     for label,value,field in rows:
         added=existing is not None and field and not existing.get(field)
         print('  '+dim(label.ljust(14))+value+(yellow('   ← добавится') if added else ''))
@@ -710,6 +723,23 @@ def existing_menu(existing,args):
     return choose(items,default)
 
 
+def add_buferturn(existing,args,options=None):
+    if not existing or existing.get('phase')!='complete':
+        raise RuntimeError('Сначала нужна успешно установленная панель.')
+    from buferturn_install import ask_options, install
+    if options is None:
+        options=dict(existing)
+        ask_options(sys.modules[__name__],options)
+        verify_domains(options,['buferturn_domain'],'Проверка BuferTURN')
+    if not options.get('buferturn_domain'):
+        print('BuferTURN не добавлен.')
+        return
+    print('  BuferTURN: https://'+options['buferturn_domain']+' · отдельная служба; VPN и СВАЛКА без перезапуска.')
+    if ask('Добавить BuferTURN? да / нет','нет',yes_no)!='да':
+        raise Cancelled()
+    install(sys.modules[__name__],args.source.resolve(),options['buferturn_domain'],existing['ip'],existing['domain'])
+
+
 def main():
     parser=argparse.ArgumentParser(description=BRAND+': установка, обновление и обслуживание')
     parser.add_argument('--source',type=P,default=P(__file__).resolve().parent)
@@ -717,6 +747,7 @@ def main():
     parser.add_argument('--revision-date',default='',help='Дата публикации этой версии (ISO 8601, UTC)')
     modes=parser.add_mutually_exclusive_group()
     modes.add_argument('--update',action='store_true',help='Сразу обновить установленную панель, без меню')
+    modes.add_argument('--add-buferturn',action='store_true',help='Добавить только BuferTURN к совместимой панели')
     modes.add_argument('--recover',action='store_true',help='Открыть мастер восстановления из зашифрованной копии')
     modes.add_argument('--exit-node',action='store_true',help='Установить только зарубежный выходной узел каскада')
     modes.add_argument('--prepare-cascade',action='store_true',help='Подготовить туннель до установки, если Telegram недоступен из RU')
@@ -731,6 +762,8 @@ def main():
         install_exit(sys.modules[__name__],args.source.resolve());return
     existing=json.loads(STATE.read_text()) if STATE.exists() else None
     from recovery_wizard import pending, run_wizard
+    if args.add_buferturn and pending():
+        raise RuntimeError('Сначала заверши восстановление панели.')
     if args.recover or pending():
         run_wizard(args.source.resolve(),args.revision,setup=sys.modules[__name__]);return
     if args.update and not existing:raise RuntimeError('На этом сервере панель ещё не установлена. Для установки запусти команду из README.')
@@ -747,6 +780,9 @@ def main():
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise RuntimeError('Установщик уже запущен в другом окне. Дождись, пока он закончит.') from None
         print('\n'+bold('AutoTURN')+accent(' relay')+dim(' · установщик · '+version_text(VERSION,args.revision_date))+'\n')
+        if args.add_buferturn:
+            add_buferturn(existing,args)
+            return
         mode='install'
         if existing:
             if args.update:
@@ -770,9 +806,12 @@ def main():
             if choice=='4':
                 mode='add'
                 heading('Шаг 1 из 2','Что добавить')
-                added=optional_protocols(options)
+                added=optional_protocols(options,separate_buferturn=True)
                 if added:verify_domains(options,added,'Шаг 2 из 2')
                 if not any(options.get(field) for field in added):print('Ничего не добавлено.');return
+                if added==['buferturn_domain']:
+                    add_buferturn(existing,args,options)
+                    return
             else:mode='update'
         else:
             if not fresh_menu(guards,args):return
@@ -784,6 +823,7 @@ def main():
         if mode=='add' and update_state(existing,args)=='newer':print('  Заодно панель обновится до версии '+version_text(VERSION,args.revision_date)+'.')
         print('  Это займёт несколько минут. Не закрывай консоль до конца.')
         if ask('\nНачать? да / нет','нет',yes_no)!='да':print('Отменено. На сервере ничего не изменено.');return
+        requested_buferturn=options.pop('buferturn_domain',None) if not existing else None
         directory('/etc/relay-panel',mode=0o700)
         if not existing:json_write(STATE,options,mode=0o600)
         names=['Устанавливаю системные пакеты','Собираю Telegram-прокси и проверяю его тестами']
@@ -791,7 +831,10 @@ def main():
         names+=['Настраиваю '+joined(['панель']+component_names(options)),'Запускаю службы','Проверяю HTTPS-сертификат и сайт']
         steps=Steps(names)
         print(dim('Подробный журнал: '+str(LOG)))
-        steps.next();packages();users()
+        steps.next()
+        if requested_buferturn:packages(extra=('python3-venv',))
+        else:packages()
+        users()
         with tempfile.TemporaryDirectory(prefix='relay-panel-build-',dir='/var/tmp') as folder:
             steps.next();work=P(folder);candidate,mtproxy=build(args.source.resolve(),work)
             # Keep the previous config, binary and source tree before any activation change.
@@ -834,6 +877,12 @@ def main():
         except OSError:pass
         from manage import show_access
         print('\n'+green('Готово. '+('Панель установлена.' if mode=='install' else 'Обновление установлено.'))+'\n');show_access()
+        if requested_buferturn:
+            from buferturn_install import install
+            try:
+                install(sys.modules[__name__],args.source.resolve(),requested_buferturn,options['ip'],options['domain'])
+            except (OSError,ValueError,RuntimeError) as error:
+                raise RuntimeError('Панель установлена и работает, BuferTURN не добавлен: '+str(error)) from None
 
 if __name__=='__main__':
     try:main()

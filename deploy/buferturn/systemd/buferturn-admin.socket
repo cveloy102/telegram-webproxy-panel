@@ -1,0 +1,14 @@
+[Unit]
+Description=Private BuferTURN invitation socket for Relay Panel
+
+[Socket]
+ListenStream=/run/buferturn-admin/control.sock
+SocketUser=buferturn
+SocketGroup=relayadmin
+SocketMode=0660
+DirectoryMode=0755
+Backlog=8
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,5 @@
+# Install only as a relay-panel.service drop-in after separate rollout approval.
+# Use the confirmed HTTPS base, without a trailing slash. This is not a secret.
+[Service]
+Environment="RELAY_BUFER_ADDRESS=https://buferturn.example.com"
+Environment="RELAY_BUFER_SOCKET=/run/buferturn-admin/control.sock"

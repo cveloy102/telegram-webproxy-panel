@@ -1,0 +1,14 @@
+# Separate site file. Replace example.com before any approved rollout.
+# No access log on this hostname.
+buferturn.example.com {
+	@clipboard path /v1/device /v1/clips /v1/clips/*
+	handle @clipboard {
+		request_body {
+			max_size 5242909
+		}
+		reverse_proxy 127.0.0.1:8765
+	}
+	handle {
+		respond 404
+	}
+}
