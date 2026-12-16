@@ -8,18 +8,21 @@ try { pw = require('playwright-core'); } catch { pw = require('playwright'); }
 const dir = process.env.QA_TEMP;
 const origin = 'https://localhost:' + process.env.QA_PORT;
 const mode = process.argv[2];
-let current = 'start', count = 0;
+let current = 'start', count = 0, nativeVault = false;
 const controls = JSON.parse(f.readFileSync(dir + '/controls.json'));
 const code = (a,b) => 'ct2.' + Buffer.alloc(32,a).toString('base64url') + '.' + Buffer.alloc(32,b).toString('base64url');
 const known = [code(65, 73),code(66, 74),code(67,75)];
 const seen = new Set(known);
 const step = name => { current = name; };
-const confirm = (fact, name) => { if (!fact) throw new Error(name); count++; console.log('PASS: '+name); };
+const confirm = (fact, name) => { if (!fact) { const why=new Error(name); why.name='CheckFailure'; throw why; } count++; console.log('PASS: '+name); };
 const capture = () => shell.execFileSync('import', ['-silent','-window','root','png:-'], {maxBuffer:10e6});
-function screen() {
-  const lines = shell.execFileSync('tesseract', ['stdin','stdout','--psm','11','tsv'], {input:capture(),maxBuffer:1e6,stdio:['pipe','pipe','ignore']}).toString();
+function screen(fine=false) {
+  const image=capture();
+  const rendered=fine ? shell.execFileSync('convert', ['png:-','-crop','620x640+790+150','+repage','-resize','200%','-colorspace','gray','-contrast-stretch','1%x1%','png:-'], {input:image,maxBuffer:10e6}) : image;
+  const lines = shell.execFileSync('tesseract', ['stdin','stdout','--psm',fine?'6':'11','tsv'], {input:rendered,maxBuffer:1e6,stdio:['pipe','pipe','ignore']}).toString();
+  const scale=fine?2:1,dx=fine?790:0,dy=fine?150:0;
   return lines.split('\n').slice(1).map(r => r.split('\t')).filter(r => r.length === 12)
-    .map(r => ({word:r[11].trim().toLowerCase().replace(/[^a-z]/gu,''), x:+r[6], y:+r[7], w:+r[8], h:+r[9]}));
+    .map(r => ({word:r[11].trim().toLowerCase().replace(/[^a-z]/gu,''), x:+r[6]/scale+dx, y:+r[7]/scale+dy, w:+r[8]/scale, h:+r[9]/scale}));
 }
 const words = rows => rows.map(r=>r.word).filter(Boolean).join(' ');
 const hasPrompt = rows => /\b(?:save|update|replace|change)(?: (?!(?:password|passcode)\b)[a-z]+){0,3} (?:password|passcode)\b|\bnever\b.*\bsave\b/u.test(words(rows));
@@ -30,7 +33,7 @@ const loginRows = () => parseInt(shell.execFileSync('python3',['-c',[
   'count = 0',
   'for p in paths:',
   '  with sqlite3.connect("file:"+str(p)+"?mode=ro", uri=True, timeout=4) as c:',
-  '    if c.execute("SELECT COUNT(*) FROM sqlite_master WHERE name=\"logins\"").fetchone()[0]: count += c.execute("SELECT count(*) FROM logins WHERE length(password_value)>0").fetchone()[0]',
+  '    if c.execute("SELECT COUNT(*) FROM sqlite_master WHERE name=?", ("logins",)).fetchone()[0]: count += c.execute("SELECT count(*) FROM logins WHERE length(password_value)>0").fetchone()[0]',
   'print(count)'
 ].join('\n'),dir + '/profile',origin],{stdio:['ignore','pipe','ignore']}).toString(),10);
 const nativeKey = (...key) => shell.execFileSync('xdotool', ['key', '--clearmodifiers', ...key], {stdio:'ignore'});
@@ -78,29 +81,29 @@ const scanForCt2 = (base, markers) => {
   await delay(800);
   if (mode === 'headed') {
     step('native positive control');
-    let rows=[]; let save;
-    for (let i=0;i<8;i++) {
+    let rows=[]; let save; let header;
+    for (let i=0;i<6;i++) {
       rows = screen();
-      if (hasPrompt(rows)) {
-        save = rows.filter(r=>r.word==='save' && r.y<600).sort((a,b)=>b.y-a.y)[0];
-        if (save) break;
-      }
+      if (hasPrompt(rows)) { header = rows.find(r=>r.word==='save' && rows.some(x=>x.word==='password' && Math.abs(x.y-r.y)<14 && x.x>r.x)); break; }
       await delay(250);
     }
-    if (!save) {
-      const summary = words(rows);
-      console.log('Native OCR: save-label '+summary.includes('save')+', password-label '+summary.includes('password')+', recognized '+rows.length+' words; login existing rows '+loginRows());
+    confirm(Boolean(header), 'owner login visibly opens native Chrome Save password UI');
+    const fine=screen(true), labels=[...rows,...fine];
+    save=labels.filter(r=>/^save$/u.test(r.word) && r.y>header.y+25 && r.y<700 && r.x>header.x-100).sort((a,b)=>b.y-a.y)[0];
+    const safeLabels = labels.filter(r => ['save','password','never','update','not','now','cancel','username','manage','device','account'].includes(r.word)).map(r => r.word+'@'+r.x+','+r.y).join(' ');
+    console.log('Native cues (positions only): '+safeLabels);
+    if (save) {
+      shell.execFileSync('xdotool', ['mousemove',String(Math.round(save.x+save.w/2)),String(Math.round(save.y+save.h/2)),'click','1'],{stdio:'ignore'});
+      for (let i=0;i<20 && loginRows() < 1;i++) await delay(200);
+      nativeVault = loginRows()===1 && !hasPrompt(screen());
     }
-    confirm(Boolean(save), 'owner login visibly opens native Chrome Save password UI');
-    const button = () => shell.execFileSync('xdotool', ['mousemove',String(Math.round(save.x+save.w/2)),String(Math.round(save.y+save.h/2)),'click','1'],{stdio:'ignore'});
-    const safeLabels = rows.filter(r => ['save','password','never','update'].includes(r.word)).map(r => r.word+'@'+r.x+','+r.y).join(' ');
-    console.log('Native save labels (only positions): '+safeLabels+'; clicking '+save.x+','+save.y);
-    button();
-    for (let i=0;i<25 && loginRows() < 1;i++) await delay(200);
-    const saved = loginRows();
-    if (saved!==1) console.log('Native vault count after clicking: '+saved+'; prompt still visible: '+hasPrompt(screen()));
-    confirm(saved===1, 'native Save creates exactly one dummy Chrome vault entry');
-    confirm(!hasPrompt(screen()), 'native owner password prompt gone after Save');
+    if (nativeVault) {
+      confirm(true, 'native Save creates exactly one dummy Chrome vault entry and dismisses the owner password prompt');
+    } else {
+      console.log('LIMIT: native save UI seen, but vault write not confirmed. Continue the paste checks; replacement with an existing vault entry is NOT established.');
+      nativeKey('Escape');
+      await p.bringToFront();
+    }
   } else {
     console.log('LIMIT: headless run does NOT establish native Chrome password-save prompt or vault behavior.');
   }
@@ -134,7 +137,7 @@ const scanForCt2 = (base, markers) => {
   confirm(issued.startsWith(known[0].split('.').slice(0,2).join('.')+'.') && !known.includes(issued), 'revealed code keeps the intended seed and uses a fresh invitation part');
   seen.add(issued);
   await delay(350);
-  if (mode==='headed') confirm(!hasPrompt(screen()) && loginRows()===1,'no native Save/Update prompt or vault change after the primary CT2 flow');
+  if (mode==='headed') confirm(!hasPrompt(screen()) && (!nativeVault || loginRows()===1),'no native Save/Update prompt after the primary CT2 flow');
   await L('drop-key').click();
   confirm(await assertNotAccepted() && await L('result').isHidden() && await L('code').textContent()==='','forget wipes both imported key and displayed invitation');
   await writeClip('synthetic-invalid-key');
@@ -157,7 +160,7 @@ const scanForCt2 = (base, markers) => {
   await L('result').waitFor({state:'visible'});
   await delay(350);
   confirm(await L('manual-entry').inputValue()==='' && await L('manual').isHidden(),'real Ctrl+V is consumed before any textarea value or password form');
-  if (mode==='headed') confirm(!hasPrompt(screen()) && loginRows()===1,'no native Save/Update prompt or vault change after the manual CT2 flow');
+  if (mode==='headed') confirm(!hasPrompt(screen()) && (!nativeVault || loginRows()===1),'no native Save/Update prompt after the manual CT2 flow');
   await clear();
   step('explicit no-clipboard fallback');
   await p.evaluate(()=>{ window.restoreQaClipboard=()=>delete navigator.clipboard.readText;
@@ -194,7 +197,7 @@ const scanForCt2 = (base, markers) => {
     const tab=await ctx.newPage();
     await tab.goto(origin+'/qa-stale');
     await tab.bringToFront();
-    await p.waitForFunction(()=>document.hidden);
+    await p.waitForFunction(()=>document.hidden,null,{polling:110});
     await p.evaluate(()=>{ window.resolveQaClipboard(); delete window.resolveQaClipboard; delete navigator.clipboard.readText; });
     await p.bringToFront();
     await p.waitForFunction(()=>!document.hidden);
@@ -214,12 +217,12 @@ const scanForCt2 = (base, markers) => {
   if (mode==='headed') {
     await writeClip('');
     await internals.close();
-    confirm(loginRows()===1, 'final vault still contains exactly the separately saved owner password');
+    if (nativeVault) confirm(loginRows()===1, 'final vault still contains exactly the separately saved owner password');
   }
   // Signatures searched only in our disposable profile and fixture service logs, not the test source.
   confirm(scanForCt2(dir+'/profile',[...seen])===0 && [...seen].every(k=>!f.readFileSync(dir+'/server.log').includes(k)),
     'no full raw CT2 values in disposable Chrome profile files or service logs');
   console.log('PASS '+count+' checks in '+mode+' mode');
-  process.exit(0);
-})().catch(error => { console.error('FAILED: '+current+' ('+error.name+')'); process.exit(1); });
+  process.exit(mode==='headed' && !nativeVault ? 1 : 0);
+})().catch(error => { console.error('FAILED: '+current+' ('+error.name+(error.name==='CheckFailure'?': '+error.message:'')+')'); process.exit(1); });
 
