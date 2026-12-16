@@ -26,11 +26,11 @@ const hasPrompt = rows => /\b(?:save|update|replace|change)(?: (?!(?:password|pa
 const delay = ms => new Promise(r => setTimeout(r,ms));
 const loginRows = () => parseInt(shell.execFileSync('python3',['-c',[
   'import sys, sqlite3, pathlib',
-  'paths = list(pathlib.Path(sys.argv[1]).rglob("Login Data"))',
+  'paths = [p for p in pathlib.Path(sys.argv[1]).rglob("Login Data*") if p.name in ("Login Data","Login Data For Account") and p.is_file()]',
   'count = 0',
   'for p in paths:',
   '  with sqlite3.connect("file:"+str(p)+"?mode=ro", uri=True, timeout=4) as c:',
-  '    count += c.execute("SELECT count(*) FROM logins WHERE origin_url LIKE ? AND length(password_value)>0", (sys.argv[2]+"/control/%",)).fetchone()[0]',
+  '    if c.execute("SELECT COUNT(*) FROM sqlite_master WHERE name=\"logins\"").fetchone()[0]: count += c.execute("SELECT count(*) FROM logins WHERE length(password_value)>0").fetchone()[0]',
   'print(count)'
 ].join('\n'),dir + '/profile',origin],{stdio:['ignore','pipe','ignore']}).toString(),10);
 const nativeKey = (...key) => shell.execFileSync('xdotool', ['key', '--clearmodifiers', ...key], {stdio:'ignore'});
@@ -82,7 +82,7 @@ const scanForCt2 = (base, markers) => {
     for (let i=0;i<8;i++) {
       rows = screen();
       if (hasPrompt(rows)) {
-        save = rows.filter(r=>r.word==='save' && r.y<600).at(-1);
+        save = rows.filter(r=>r.word==='save' && r.y<600).sort((a,b)=>b.y-a.y)[0];
         if (save) break;
       }
       await delay(250);
@@ -92,9 +92,14 @@ const scanForCt2 = (base, markers) => {
       console.log('Native OCR: save-label '+summary.includes('save')+', password-label '+summary.includes('password')+', recognized '+rows.length+' words; login existing rows '+loginRows());
     }
     confirm(Boolean(save), 'owner login visibly opens native Chrome Save password UI');
-    shell.execFileSync('xdotool', ['mousemove',String(Math.round(save.x+save.w/2)),String(Math.round(save.y+save.h/2)),'click','1'],{stdio:'ignore'});
-    for (let i=0;i<15 && loginRows() < 1;i++) await delay(180);
-    confirm(loginRows()===1, 'native Save creates exactly one dummy Chrome vault entry');
+    const button = () => shell.execFileSync('xdotool', ['mousemove',String(Math.round(save.x+save.w/2)),String(Math.round(save.y+save.h/2)),'click','1'],{stdio:'ignore'});
+    const safeLabels = rows.filter(r => ['save','password','never','update'].includes(r.word)).map(r => r.word+'@'+r.x+','+r.y).join(' ');
+    console.log('Native save labels (only positions): '+safeLabels+'; clicking '+save.x+','+save.y);
+    button();
+    for (let i=0;i<25 && loginRows() < 1;i++) await delay(200);
+    const saved = loginRows();
+    if (saved!==1) console.log('Native vault count after clicking: '+saved+'; prompt still visible: '+hasPrompt(screen()));
+    confirm(saved===1, 'native Save creates exactly one dummy Chrome vault entry');
     confirm(!hasPrompt(screen()), 'native owner password prompt gone after Save');
   } else {
     console.log('LIMIT: headless run does NOT establish native Chrome password-save prompt or vault behavior.');
