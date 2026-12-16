@@ -27,18 +27,7 @@ function screen(fine=false) {
 const words = rows => rows.map(r=>r.word).filter(Boolean).join(' ');
 const hasPrompt = rows => /\b(?:save|update|replace|change)(?: (?!(?:password|passcode)\b)[a-z]+){0,3} (?:password|passcode)\b|\bnever\b.*\bsave\b/u.test(words(rows));
 const delay = ms => new Promise(r => setTimeout(r,ms));
-const readRows = () => parseInt(shell.execFileSync('/usr/bin/python3',['-c',[
-  'import sys, sqlite3, pathlib',
-  'paths = [p for p in pathlib.Path(sys.argv[1]).rglob("Login Data*") if p.name in ("Login Data","Login Data For Account") and p.is_file()]',
-  'count = 0',
-  'for p in paths:',
-  '  with sqlite3.connect("file:"+str(p)+"?mode=ro", uri=True, timeout=4) as c:',
-  '    if c.execute("SELECT COUNT(*) FROM sqlite_master WHERE name=?", ("logins",)).fetchone()[0]: count += c.execute("SELECT count(*) FROM logins WHERE length(password_value)>0").fetchone()[0]',
-  'print(count)'
-].join('\n'),dir + '/profile',origin],{stdio:['ignore','pipe','pipe']}).toString(),10);
-let lastNativeCheckError = '';
-const safeError = err => [err.code ?? err.name, err.status ?? '', String(err.stderr ?? '').match(/(?:SyntaxError|OperationalError|unable to open database|database is locked|XTEST|Can't open display|unknown command|command not found)/ig)?.join(',') ?? ''].join(' ');
-const loginRows = () => { try { return readRows(); } catch (err) { lastNativeCheckError=safeError(err); return 0; } };
+const safeError = err => [err.code ?? err.name, err.status ?? '', String(err.stderr ?? '').match(/(?:SyntaxError|OperationalError|XTEST|Can't open display|unknown command|command not found)/ig)?.join(',') ?? ''].join(' ');
 const nativeKey = (...key) => shell.execFileSync('xdotool', ['key', '--clearmodifiers', ...key], {stdio:'ignore'});
 const scanForCt2 = (base, markers) => {
   let n=0;
@@ -63,6 +52,24 @@ const scanForCt2 = (base, markers) => {
   await internals.goto('chrome://password-manager-internals/');
   confirm((await internals.title()).toLowerCase().includes('password'), 'real Chrome Password Manager internals page');
   let internalLogBase = '';
+  const manager = mode==='headed' ? await ctx.newPage() : null;
+  if (manager) await manager.goto('chrome://password-manager/passwords');
+  const loginRows = async () => {
+    if (!manager) return 0;
+    try {
+      return await Promise.race([manager.evaluate(expectedOrigin=>new Promise(resolve=>{
+        if (!chrome?.passwordsPrivate?.getSavedPasswordList) return resolve(-1);
+        chrome.passwordsPrivate.getSavedPasswordList(entries=>{
+          if (!Array.isArray(entries)) return resolve(-1);
+          // Never obtain usernames or password plaintext; just count the test origin's entries.
+          resolve(entries.filter(entry=>[entry.urls?.signonRealm,entry.urls?.link].some(u=>{
+            try { return new URL(u).origin===expectedOrigin; } catch { return false; }
+          })).length);
+        });
+      }),origin),delay(1200).then(()=>-1)]);
+    } catch { return -1; }
+  };
+  if (manager) confirm(await loginRows()===0, 'disposable Chrome vault starts empty for the test origin');
   const issues = [];
   let ct2Leaks=0;
   p.on('request', req => {
@@ -101,9 +108,9 @@ const scanForCt2 = (base, markers) => {
         shell.execFileSync('xdotool', ['click','1'],{stdio:['ignore','pipe','pipe']});
         console.log('Native Save button clicked.');
       } catch (error) { console.log('Native click harness diagnostic: '+safeError(error)); }
-      for (let i=0;i<20 && loginRows() < 1;i++) await delay(200);
-      nativeVault = loginRows()===1 && !hasPrompt(screen());
-      if (!nativeVault) console.log('Native diagnostic: '+loginRows()+' rows, popup visible: '+hasPrompt(screen())+', '+lastNativeCheckError);
+      for (let i=0;i<8 && (await loginRows()) < 1;i++) await delay(200);
+      nativeVault = (await loginRows())===1 && !hasPrompt(screen());
+      if (!nativeVault) console.log('Native diagnostic: '+(await loginRows())+' rows reflected by Chrome, popup visible: '+hasPrompt(screen()));
     }
     if (nativeVault) {
       confirm(true, 'native Save creates exactly one dummy Chrome vault entry and dismisses the owner password prompt');
@@ -145,7 +152,7 @@ const scanForCt2 = (base, markers) => {
   confirm(issued.startsWith(known[0].split('.').slice(0,2).join('.')+'.') && !known.includes(issued), 'revealed code keeps the intended seed and uses a fresh invitation part');
   seen.add(issued);
   await delay(350);
-  if (mode==='headed') confirm(!hasPrompt(screen()) && (!nativeVault || loginRows()===1),'no native Save/Update prompt after the primary CT2 flow');
+  if (mode==='headed') confirm(!hasPrompt(screen()) && (!nativeVault || (await loginRows())===1),'no native Save/Update prompt after the primary CT2 flow');
   await L('drop-key').click();
   confirm(await assertNotAccepted() && await L('result').isHidden() && await L('code').textContent()==='','forget wipes both imported key and displayed invitation');
   await writeClip('synthetic-invalid-key');
@@ -227,7 +234,8 @@ const scanForCt2 = (base, markers) => {
   if (mode==='headed') {
     await writeClip('');
     await internals.close();
-    if (nativeVault) confirm(loginRows()===1, 'final vault still contains exactly the separately saved owner password');
+    await manager?.close();
+    if (nativeVault) confirm((await loginRows())===1, 'final vault still contains exactly the separately saved owner password');
   }
   // Signatures searched only in our disposable profile and fixture service logs, not the test source.
   confirm(scanForCt2(dir+'/profile',[...seen])===0 && [...seen].every(k=>!f.readFileSync(dir+'/server.log').includes(k)),
