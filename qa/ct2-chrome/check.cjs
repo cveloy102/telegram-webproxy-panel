@@ -1,0 +1,220 @@
+'use strict';
+const f = require('node:fs');
+
+const paths = require('node:path');
+const shell = require('node:child_process');
+let pw;
+try { pw = require('playwright-core'); } catch { pw = require('playwright'); }
+const dir = process.env.QA_TEMP;
+const origin = 'https://localhost:' + process.env.QA_PORT;
+const mode = process.argv[2];
+let current = 'start', count = 0;
+const controls = JSON.parse(f.readFileSync(dir + '/controls.json'));
+const code = (a,b) => 'ct2.' + Buffer.alloc(32,a).toString('base64url') + '.' + Buffer.alloc(32,b).toString('base64url');
+const known = [code(65, 73),code(66, 74),code(67,75)];
+const seen = new Set(known);
+const step = name => { current = name; };
+const confirm = (fact, name) => { if (!fact) throw new Error(name); count++; console.log('PASS: '+name); };
+const capture = () => shell.execFileSync('import', ['-silent','-window','root','png:-'], {maxBuffer:10e6});
+function screen() {
+  const lines = shell.execFileSync('tesseract', ['stdin','stdout','--psm','11','tsv'], {input:capture(),maxBuffer:1e6,stdio:['pipe','pipe','ignore']}).toString();
+  return lines.split('\n').slice(1).map(r => r.split('\t')).filter(r => r.length === 12)
+    .map(r => ({word:r[11].trim().toLowerCase().replace(/[^a-z]/gu,''), x:+r[6], y:+r[7], w:+r[8], h:+r[9]}));
+}
+const words = rows => rows.map(r=>r.word).filter(Boolean).join(' ');
+const hasPrompt = rows => /\b(?:save|update|replace|change)(?: (?!(?:password|passcode)\b)[a-z]+){0,3} (?:password|passcode)\b|\bnever\b.*\bsave\b/u.test(words(rows));
+const delay = ms => new Promise(r => setTimeout(r,ms));
+const loginRows = () => parseInt(shell.execFileSync('python3',['-c',[
+  'import sys, sqlite3, pathlib',
+  'paths = list(pathlib.Path(sys.argv[1]).rglob("Login Data"))',
+  'count = 0',
+  'for p in paths:',
+  '  with sqlite3.connect("file:"+str(p)+"?mode=ro", uri=True, timeout=4) as c:',
+  '    count += c.execute("SELECT count(*) FROM logins WHERE origin_url LIKE ? AND length(password_value)>0", (sys.argv[2]+"/control/%",)).fetchone()[0]',
+  'print(count)'
+].join('\n'),dir + '/profile',origin],{stdio:['ignore','pipe','ignore']}).toString(),10);
+const nativeKey = (...key) => shell.execFileSync('xdotool', ['key', '--clearmodifiers', ...key], {stdio:'ignore'});
+const scanForCt2 = (base, markers) => {
+  let n=0;
+  for (const e of f.readdirSync(base,{withFileTypes:true})) {
+    const local=paths.join(base,e.name);
+    if (e.isSymbolicLink()) continue;
+    if (e.isDirectory()) { n+=scanForCt2(local,markers); continue; }
+    if (!e.isFile() || f.statSync(local).size>64*1024*1024) continue;
+    const b=f.readFileSync(local);
+    if (markers.some(mark=>b.includes(Buffer.from(mark)))) n++;
+  }
+  return n;
+};
+(async () => {
+  const cdp = f.readFileSync(dir + '/profile/DevToolsActivePort','utf8').split('\n')[0];
+  const browser = await pw.chromium.connectOverCDP('http://127.0.0.1:' + cdp);
+  const ctx = browser.contexts()[0];
+  await ctx.grantPermissions(['clipboard-read','clipboard-write'], {origin});
+  const p = ctx.pages()[0], L = id => p.locator('#bt-' + id);
+  p.setDefaultTimeout(4500);
+  const internals = await ctx.newPage();
+  await internals.goto('chrome://password-manager-internals/');
+  confirm((await internals.title()).toLowerCase().includes('password'), 'real Chrome Password Manager internals page');
+  let internalLogBase = '';
+  const issues = [];
+  let ct2Leaks=0;
+  p.on('request', req => {
+    const body = req.postData() ?? '';
+    if (req.url().includes('ct2.') || body.includes('ct2.') || known.some(k=>req.url().includes(k) || body.includes(k))) ct2Leaks++;
+    if (new URL(req.url()).pathname === '/control/api/buferturn/invitations') {
+      try { issues.push(JSON.parse(body)); } catch { issues.push(null); }
+    }
+  });
+  await p.bringToFront();
+  step('owner login');
+  const home = await p.goto(origin + '/control/');
+  confirm(home?.ok() && new URL(p.url()).origin === origin && (await home.securityDetails()).issuer.includes('BuferChromeQa'), 'trusted HTTPS to a loopback-only fixture');
+  await p.locator('input[name=password]').pressSequentially(controls.password);
+  await p.locator('input[name=otp]').pressSequentially(controls.recovery);
+  await p.locator('button[type=submit], form[action="/control/login"] button').click();
+  await p.waitForFunction(()=>!document.querySelector('form[action="/control/login"]'));
+  confirm(true, 'actual panel owner authentication with a dummy password and one-time recovery code');
+  await delay(800);
+  if (mode === 'headed') {
+    step('native positive control');
+    let rows=[]; let save;
+    for (let i=0;i<8;i++) {
+      rows = screen();
+      if (hasPrompt(rows)) {
+        save = rows.filter(r=>r.word==='save' && r.y<600).at(-1);
+        if (save) break;
+      }
+      await delay(250);
+    }
+    if (!save) {
+      const summary = words(rows);
+      console.log('Native OCR: save-label '+summary.includes('save')+', password-label '+summary.includes('password')+', recognized '+rows.length+' words; login existing rows '+loginRows());
+    }
+    confirm(Boolean(save), 'owner login visibly opens native Chrome Save password UI');
+    shell.execFileSync('xdotool', ['mousemove',String(Math.round(save.x+save.w/2)),String(Math.round(save.y+save.h/2)),'click','1'],{stdio:'ignore'});
+    for (let i=0;i<15 && loginRows() < 1;i++) await delay(180);
+    confirm(loginRows()===1, 'native Save creates exactly one dummy Chrome vault entry');
+    confirm(!hasPrompt(screen()), 'native owner password prompt gone after Save');
+  } else {
+    console.log('LIMIT: headless run does NOT establish native Chrome password-save prompt or vault behavior.');
+  }
+  internalLogBase = await internals.locator('body').innerText();
+  step('ready/no credential controls');
+  await p.goto(origin+'/control/buferturn');
+  await p.waitForFunction(()=>document.querySelector('#bt-feed')?.options.length===2 &&
+    !document.querySelector('#bt-paste-key').disabled);
+  confirm(await p.locator('input[type=password]').count()===0, 'no password inputs on invitation page');
+  confirm(await L('manual-entry').evaluate(e=>e.tagName==='TEXTAREA' && !e.form && !e.name && !e.closest('form')), 'manual paste sink has no form owner or serialization name');
+  confirm(await L('manual').isHidden() && await L('issue-button').isDisabled(), 'safe initial UI, no key and no pending invite');
+  const writeClip = key => p.evaluate(text=>navigator.clipboard.writeText(text),key);
+  const clear = async () => {
+    if (await L('result').isVisible()) await L('clear-result').click();
+    if (await L('drop-key').isVisible()) await L('drop-key').click();
+  };
+  const assertAccepted = () => p.waitForFunction(()=>document.querySelector('#bt-local-key')?.textContent.startsWith('Ключ принят.') &&
+    !document.querySelector('#bt-issue-button')?.disabled);
+  const assertNotAccepted = async () => (await L('issue-button').isDisabled()) && (await L('drop-key').isHidden()) && ((await L('manual-entry').inputValue()) === '');
+  step('normal paste gesture and grant');
+  await writeClip(known[0]);
+  await L('paste-key').press('Enter');
+  await assertAccepted();
+  confirm(await L('issue-button').evaluate(e=>document.activeElement===e), 'intentional keyboard paste focuses the issue action');
+  confirm(await L('manual-entry').inputValue()==='' && await L('manual').isHidden(), 'clipboard is accepted in memory, never populated in the fallback input');
+  await L('issue-button').press('Enter');
+  await L('result').waitFor({state:'visible'});
+  confirm(await L('code').isHidden() && await L('code').textContent()==='', 'issued invitation is not revealed in DOM by default');
+  await L('reveal').click();
+  const issued = await L('code').textContent();
+  confirm(issued.startsWith(known[0].split('.').slice(0,2).join('.')+'.') && !known.includes(issued), 'revealed code keeps the intended seed and uses a fresh invitation part');
+  seen.add(issued);
+  await delay(350);
+  if (mode==='headed') confirm(!hasPrompt(screen()) && loginRows()===1,'no native Save/Update prompt or vault change after the primary CT2 flow');
+  await L('drop-key').click();
+  confirm(await assertNotAccepted() && await L('result').isHidden() && await L('code').textContent()==='','forget wipes both imported key and displayed invitation');
+  await writeClip('synthetic-invalid-key');
+  await L('paste-key').click();
+  await p.waitForFunction(()=>Boolean(document.querySelector('#bt-error')?.textContent));
+  confirm(await assertNotAccepted(),'malformed clipboard data cannot enable issue');
+  step('native manual fallback and focus');
+  await L('paste-manual').press('Enter');
+  confirm(await L('manual-entry').evaluate(e=>document.activeElement===e),'manual fallback opens with keyboard focus');
+  await L('manual-entry').press('x');
+  confirm(await L('manual-entry').inputValue()==='', 'typing cannot populate the paste-only field');
+  await L('manual-entry').press('Escape');
+  confirm(await L('manual').isHidden() && await L('paste-manual').evaluate(e=>document.activeElement===e), 'Escape closes fallback and restores trigger focus');
+  await writeClip(known[0]);
+  await L('paste-manual').click();
+  if (mode==='headed') nativeKey('ctrl+v');
+  else await L('manual-entry').press('Control+v');
+  await assertAccepted();
+  await L('issue-button').click();
+  await L('result').waitFor({state:'visible'});
+  await delay(350);
+  confirm(await L('manual-entry').inputValue()==='' && await L('manual').isHidden(),'real Ctrl+V is consumed before any textarea value or password form');
+  if (mode==='headed') confirm(!hasPrompt(screen()) && loginRows()===1,'no native Save/Update prompt or vault change after the manual CT2 flow');
+  await clear();
+  step('explicit no-clipboard fallback');
+  await p.evaluate(()=>{ window.restoreQaClipboard=()=>delete navigator.clipboard.readText;
+    navigator.clipboard.readText=()=>Promise.reject(new DOMException('test fixture','NotAllowedError'));
+  });
+  await L('paste-key').click();
+  await L('manual').waitFor({state:'visible'});
+  confirm(await L('manual-entry').evaluate(e=>document.activeElement===e) && (await L('error').textContent()).includes('Вставь ключ вручную'), 'clipboard denial opens the keyboard fallback with explanatory status');
+  await p.evaluate(()=>window.restoreQaClipboard());
+  await L('manual-entry').press('Escape');
+  step('wrong selected feed');
+  await L('feed').selectOption({label:'Fixture B'});
+  await writeClip(known[0]);
+  await L('paste-key').click();
+  await assertAccepted();
+  await L('issue-button').click();
+  await p.waitForFunction(()=>document.querySelector('#bt-error')?.textContent.includes('Ключ не от этой ленты'));
+  confirm(await assertNotAccepted() && await L('result').isHidden(),'key of the other feed admitted nothing, clears the stale local key');
+  step('delayed paste targeting another feed');
+  await p.evaluate(k=>{
+    navigator.clipboard.readText=()=>new Promise(resolve=>{window.resolveQaClipboard=()=>resolve(k);});
+  },known[1]);
+  await L('paste-key').click();
+  await p.waitForFunction(()=>typeof window.resolveQaClipboard==='function');
+  await L('feed').selectOption({label:'Fixture A'});
+  await p.evaluate(()=>{ window.resolveQaClipboard(); delete window.resolveQaClipboard; delete navigator.clipboard.readText; });
+  await delay(200);
+  confirm(await assertNotAccepted(),'delayed Chrome clipboard result ignored when selected feed changed');
+  step('delay across hiding');
+  if (mode==='headed') {
+    await p.evaluate(k=>{ navigator.clipboard.readText=()=>new Promise(resolve=>{window.resolveQaClipboard=()=>resolve(k);}); },known[0]);
+    await L('paste-key').click();
+    await p.waitForFunction(()=>typeof window.resolveQaClipboard==='function');
+    const tab=await ctx.newPage();
+    await tab.goto(origin+'/qa-stale');
+    await tab.bringToFront();
+    await p.waitForFunction(()=>document.hidden);
+    await p.evaluate(()=>{ window.resolveQaClipboard(); delete window.resolveQaClipboard; delete navigator.clipboard.readText; });
+    await p.bringToFront();
+    await p.waitForFunction(()=>!document.hidden);
+    await tab.close();
+    confirm(await assertNotAccepted(),'backgrounded tab invalidates a pending clipboard read and clears DOM');
+  }
+  step('no secret persistence and honest protocol');
+  const expected = JSON.parse(f.readFileSync(dir+'/counts.json'));
+  confirm(issues.length===3 && issues.every(x=>x && Object.keys(x).sort().join()==='id,invite,space' &&
+    /^[a-f0-9]{64}$/u.test(x.space) && /^[a-f0-9]{64}$/u.test(x.invite)) &&
+    issues[0].space===issues[1].space && issues[2].space===issues[0].space && issues[2].id!==issues[0].id &&
+    expected.good===2 && expected.wrong===1 && expected.rejected_raw===0 && ct2Leaks===0,
+    'actual Flask routes received only expected fingerprints: two successful grants and one denied cross-feed grant');
+  confirm(await p.evaluate(()=>localStorage.length===0 && sessionStorage.length===0), 'page did not persist keys in web storage');
+  const afterLog = await internals.locator('body').innerText();
+  confirm([...seen].every(k=>!afterLog.includes(k)) && !internalLogBase.includes(known[0]), 'Chrome diagnostics do not contain the raw fixture key or code');
+  if (mode==='headed') {
+    await writeClip('');
+    await internals.close();
+    confirm(loginRows()===1, 'final vault still contains exactly the separately saved owner password');
+  }
+  // Signatures searched only in our disposable profile and fixture service logs, not the test source.
+  confirm(scanForCt2(dir+'/profile',[...seen])===0 && [...seen].every(k=>!f.readFileSync(dir+'/server.log').includes(k)),
+    'no full raw CT2 values in disposable Chrome profile files or service logs');
+  console.log('PASS '+count+' checks in '+mode+' mode');
+  process.exit(0);
+})().catch(error => { console.error('FAILED: '+current+' ('+error.name+')'); process.exit(1); });
+

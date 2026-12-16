@@ -1,0 +1,36 @@
+name: Disposable Chrome CT2 check
+on:
+  push:
+    branches: [test/buferturn-ct2-native-qa]
+    paths:
+      - ".github/workflows/ct2-chrome-native-qa.yml"
+      - "qa/ct2-chrome/**"
+permissions:
+  contents: read
+jobs:
+  headed:
+    name: Real Chrome vault and CT2 paste
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: 3dacfe4385c97e8d9e31d92e1993365848923513
+          path: product
+          persist-credentials: false
+      - name: Install disposable fixture tooling only
+        run: |
+          command -v google-chrome
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xauth xvfb xdotool imagemagick tesseract-ocr tesseract-ocr-eng libnss3-tools python3-flask python3-qrcode
+          npm install --prefix "$RUNNER_TEMP/ct2-qa-deps" --ignore-scripts --no-audit --no-fund playwright-core@1.58.2
+      - name: Check native owner password save and two CT2 flows; no browser data export
+        env:
+          LC_ALL: C.UTF-8
+        run: |
+          test "$(git -C product rev-parse HEAD)" = 3dacfe4385c97e8d9e31d92e1993365848923513
+          export NODE_PATH="$RUNNER_TEMP/ct2-qa-deps/node_modules"
+          xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" bash qa/ct2-chrome/run.sh product headed
