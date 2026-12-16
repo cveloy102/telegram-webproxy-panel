@@ -26,6 +26,19 @@ function screen(fine=false) {
 }
 const words = rows => rows.map(r=>r.word).filter(Boolean).join(' ');
 const hasPrompt = rows => /\b(?:save|update|replace|change)(?: (?!(?:password|passcode)\b)[a-z]+){0,3} (?:password|passcode)\b|\bnever\b.*\bsave\b/u.test(words(rows));
+function classifyNative(rows) {
+  const terms=new Set(rows.map(r=>r.word));
+  const paired=(verbs,nouns)=>rows.some(left=>verbs.includes(left.word) && rows.some(right=>
+    nouns.includes(right.word) && Math.abs(left.y-right.y)<12 && right.x>left.x &&
+    right.x-left.x<270 && left.y<650 && left.x>500));
+  const save=paired(['save'],['password','passcode']);
+  const update=paired(['update','replace','change'],['password','passcode']);
+  const clipboard=terms.has('clipboard') && (terms.has('allow') || terms.has('block') || terms.has('permission'));
+  const broad=hasPrompt(rows);
+  return {type:update?'update-or-replace':save?'save':clipboard?'clipboard-permission':broad?'unclassified-ocr':'none',
+    sameLineSave:save,sameLineUpdate:update,clipboardWords:clipboard,broadPasswordMatch:broad,
+    neverLabel:terms.has('never'),allowLabel:terms.has('allow'),blockLabel:terms.has('block')};
+}
 const delay = ms => new Promise(r => setTimeout(r,ms));
 const safeError = err => [err.code ?? err.name, err.status ?? '', String(err.stderr ?? '').match(/(?:SyntaxError|OperationalError|XTEST|Can't open display|unknown command|command not found)/ig)?.join(',') ?? ''].join(' ');
 const nativeKey = (...key) => shell.execFileSync('xdotool', ['key', '--clearmodifiers', ...key], {stdio:'ignore'});
@@ -70,6 +83,27 @@ const scanForCt2 = (base, markers) => {
     } catch { return -1; }
   };
   if (manager) confirm(await loginRows()===0, 'disposable Chrome vault starts empty for the test origin');
+  const stableRows = async () => { for(let i=0;i<3;i++) {const n=await loginRows(); if(n>=0) return n; await delay(110);} return -1; };
+  const phaseStart=Date.now();
+  const observeManual = async label => {
+    if(mode!=='headed') return null;
+    const tMs=Date.now()-phaseStart;
+    const native=classifyNative(screen());
+    const controls=await p.evaluate(()=>{
+      const el=document.querySelector('#bt-manual-entry'), focused=document.activeElement?.id;
+      return {passwordFields:document.querySelectorAll('input[type=password]').length, textareaHasValue:Boolean(el?.value),
+        hasPlaceholder:Boolean(el?.hasAttribute('placeholder')), hasFormOwner:Boolean(el?.form), hasName:Boolean(el?.name),
+        manualHidden:Boolean(document.querySelector('#bt-manual')?.hidden),
+        focus: ['bt-manual-entry','bt-issue-button','bt-paste-manual','bt-reveal','bt-clear-result'].includes(focused) ? focused :'other',
+        secure:isSecureContext, visible:!document.hidden};
+    });
+    const vaultRows=await stableRows();
+    console.log('QA evidence '+JSON.stringify({label,tMs,native,vaultRows,controls}));
+    return {native,vaultRows,controls};
+  };
+  const manualSeen=[];
+  const manualEvidence = async label => {const sample=await observeManual(label); if(sample) manualSeen.push(sample); return sample;};
+
   const issues = [];
   let ct2Leaks=0;
   p.on('request', req => {
@@ -97,7 +131,7 @@ const scanForCt2 = (base, markers) => {
       if (hasPrompt(rows)) { header = rows.find(r=>r.word==='save' && rows.some(x=>x.word==='password' && Math.abs(x.y-r.y)<14 && x.x>r.x)); break; }
       await delay(250);
     }
-    confirm(Boolean(header), 'owner login visibly opens native Chrome Save password UI');
+    confirm(Boolean(header) && classifyNative(rows).type==='save', 'owner login visibly opens native Chrome Save password UI (diagnostic calibration)');
     const fine=screen(true), labels=[...rows,...fine];
     save=labels.filter(r=>/^save$/u.test(r.word) && r.y>header.y+25 && r.y<700 && r.x>header.x-100).sort((a,b)=>b.y-a.y)[0];
     const safeLabels = labels.filter(r => ['save','password','never','update','not','now','cancel','username','manage','device','account'].includes(r.word)).map(r => r.word+'@'+r.x+','+r.y).join(' ');
@@ -174,7 +208,9 @@ const scanForCt2 = (base, markers) => {
   await p.waitForFunction(()=>Boolean(document.querySelector('#bt-error')?.textContent));
   confirm(await assertNotAccepted(),'malformed clipboard data cannot enable issue');
   step('native manual fallback and focus');
+  const beforeManual=await manualEvidence('before-opening-manual');
   await L('paste-manual').press('Enter');
+  await manualEvidence('after-focusing-empty-manual-entry');
   confirm(await L('manual-entry').evaluate(e=>document.activeElement===e),'manual fallback opens with keyboard focus');
   await L('manual-entry').press('x');
   confirm(await L('manual-entry').inputValue()==='', 'typing cannot populate the paste-only field');
@@ -182,16 +218,32 @@ const scanForCt2 = (base, markers) => {
   confirm(await L('manual').isHidden() && await L('paste-manual').evaluate(e=>document.activeElement===e), 'Escape closes fallback and restores trigger focus');
   await writeClip(known[0]);
   await L('paste-manual').click();
+  await manualEvidence('immediately-before-native-paste');
   if (mode==='headed') {
     try { nativeKey('ctrl+v'); }
     catch (err) { console.log('Physical-key helper unavailable in fixture: '+safeError(err)); await L('manual-entry').press('Control+v'); }
   } else await L('manual-entry').press('Control+v');
+  await manualEvidence('immediately-after-native-paste');
   await assertAccepted();
+  await manualEvidence('after-key-accepted-and-focus-moved');
   await L('issue-button').click();
+  await manualEvidence('immediately-after-clicking-issue');
   await L('result').waitFor({state:'visible'});
-  await delay(350);
+  await delay(300);
+  await manualEvidence('after-issue-result');
+  await delay(400);
+  const afterManual=await manualEvidence('after-native-ui-settled');
   confirm(await L('manual-entry').inputValue()==='' && await L('manual').isHidden(),'real Ctrl+V is consumed before any textarea value or password form');
-  if (mode==='headed') confirm(!hasPrompt(screen()) && (!nativeVault || loginRows()===1),'no native Save/Update prompt after the manual CT2 flow');
+  if (mode==='headed') {
+    const popupTypes=manualSeen.map(s=>s.native.type).filter(t=>t!=='none');
+    const popupClear=popupTypes.length===0;
+    const vaultStable=(nativeVault || vaultProvisionedForReplace) && beforeManual?.vaultRows===1 &&
+      afterManual?.vaultRows===1 && !manualSeen.some(s=>s.vaultRows>1);
+    console.log('QA manual decision '+JSON.stringify({popupClear,popupTypes,vaultStable,before:beforeManual?.vaultRows,after:afterManual?.vaultRows}));
+    if (popupClear) confirm(true,'no native Save, Update, clipboard permission or ambiguous prompt around manual CT2');
+    if (vaultStable) confirm(true,'a single existing dummy vault entry persists after manual CT2');
+    if (!popupClear || !vaultStable) throw new Error('manual native prompt or vault check failed independently; see safe marker lines');
+  }
   await clear();
   step('explicit no-clipboard fallback');
   await p.evaluate(()=>{ window.restoreQaClipboard=()=>delete navigator.clipboard.readText;
