@@ -361,6 +361,90 @@ class PanelTests(unittest.TestCase):
             self.assertEqual(call.call_args.args[:3],('POST','/api/collections/users/records',
                 {'email':'a@example.com','password':'long-enough','passwordConfirm':'long-enough','verified':True}))
 
+    def test_buferturn_owner_routes_and_digest_only_contract(self):
+        from unittest.mock import patch
+        from contextlib import contextmanager
+        import buferturn_routes as buferturn
+        url='https://proxy.example.com'
+        api='/control/api/buferturn/'
+        feed='0'*12+'4000'+'8'+'0'*15
+        space='a'*64
+        invite='b'*64
+        expires=1800000000000
+        socket_path='/run/buferturn-admin/control.sock'
+        env={'RELAY_BUFER_ADDRESS':url+'/buferturn', 'RELAY_BUFER_SOCKET':socket_path}
+        label='Личное <не HTML>'
+        grant={'id':feed,'space':space,'invite':invite}
+        new_feed={'name':label,'space':space}
+        with patch.dict(os.environ,env),patch.object(buferturn,'call') as call:
+            self.assertEqual(self.client.get('/control/buferturn',base_url=url).status_code,302)
+            self.assertEqual(self.client.get(api+'state',base_url=url).status_code,401)
+            self.assertEqual(self.client.post(api+'invitations',base_url=url,json=grant).status_code,403)
+            call.assert_not_called()
+            self.setup_owner()
+            page=self.client.get('/control/buferturn',base_url=url)
+            self.assertIn('href="/control/buferturn" aria-current="page"',page.text)
+            self.assertIn('id="bt-issue-button"',page.text)
+            self.assertEqual(page.headers['Cache-Control'],'no-store')
+            self.assertIn("script-src 'self'",page.headers['Content-Security-Policy'])
+            token=re.search(r'name="csrf" content="([^"]+)"',page.text).group(1)
+            auth={'Origin':url,'X-CSRF-Token':token}
+            with patch.dict(os.environ,{'RELAY_BUFER_ADDRESS':''}):
+                self.assertEqual(self.client.get(api+'state',base_url=url).status_code,404)
+                self.assertNotIn('href="/control/buferturn"',self.client.get('/control/',base_url=url).text)
+            self.assertEqual(self.client.post(api+'invitations',base_url=url,json=grant,
+                headers=dict(auth,Origin='https://foreign.example')).status_code,403)
+            self.assertEqual(self.client.post(api+'invitations',base_url=url,json=grant,
+                headers={'Origin':url}).status_code,403)
+            @contextmanager
+            def migrating():
+                raise ValueError('Перенос выполняется.')
+                yield
+            with patch.object(panel,'mutation',migrating):
+                self.assertEqual(self.client.post(api+'invitations',base_url=url,json=grant,headers=auth).status_code,409)
+            self.assertEqual(self.client.post(api+'invitations?unexpected=1',base_url=url,json=grant,headers=auth).status_code,400)
+            for path,data in [('feeds',{'name':'abc ct2.redacted','space':space}),
+                              ('feeds',{'name':'abc\n','space':space}),
+                              ('feeds',{'name':'abc\u202e','space':space}),
+                              ('feeds',{'name':'x'*65,'space':space}),
+                              ('feeds',dict(new_feed,space='HTTPS://proxy.example')),
+                              ('invitations',dict(grant,code='ct2.redacted')),
+                              ('invitations',dict(grant,invite='ct2.redacted')),
+                              ('invitations',dict(grant,invite=invite.upper())),
+                              ('invitations',dict(grant,invite=space)),
+                              ('invitations',dict(grant,id='broken')),
+                              ('invitations',[])]:
+                with self.subTest(path=path,data=data):
+                    result=self.client.post(api+path,base_url=url,json=data,headers=auth)
+                    self.assertEqual(result.status_code,400)
+                    self.assertNotIn('ct2.redacted',result.text)
+            call.assert_not_called()
+            call.return_value={'feeds':[{'id':feed,'name':label,'space':space,'anything':'omit'}]}
+            state=self.client.get(api+'state',base_url=url)
+            self.assertEqual(state.json,{'address':url+'/buferturn','feeds':[{'id':feed,'name':label}]})
+            self.assertEqual(state.headers['Cache-Control'],'no-store')
+            call.assert_called_with(socket_path,{'op':'list'})
+            call.return_value={'id':feed,'name':label,'space':space}
+            result=self.client.post(api+'feeds',base_url=url,json=new_feed,headers=auth)
+            self.assertEqual(result.status_code,201)
+            self.assertEqual(result.json,{'id':feed,'name':label})
+            call.assert_called_with(socket_path,{'op':'create',**new_feed})
+            call.return_value={'expiresAt':expires}
+            result=self.client.post(api+'invitations',base_url=url,json=grant,headers=auth)
+            self.assertEqual(result.status_code,201)
+            self.assertEqual(result.json,{'expiresAt':expires})
+            call.assert_called_with(socket_path,{'op':'issue',**grant})
+            for code,status in [('invalid_request',400),('not_found',404),('conflict',409),('limit_reached',409),('unavailable',503)]:
+                call.side_effect=buferturn.Refusal(code)
+                result=self.client.post(api+'invitations',base_url=url,json=grant,headers=auth)
+                self.assertEqual(result.status_code,status)
+                self.assertEqual(result.json['error'],code)
+            call.side_effect=None
+            call.return_value={'expiresAt':'ct2.fake'}
+            result=self.client.post(api+'invitations',base_url=url,json=grant,headers=auth)
+            self.assertEqual(result.status_code,503)
+            self.assertNotIn('ct2.fake',result.text)
+
     def test_every_asset_a_template_links_is_served(self):
         # A page whose script or stylesheet is missing from the allowlist silently breaks (СВАЛКА page, 2026-11).
         names=set()
@@ -369,6 +453,7 @@ class PanelTests(unittest.TestCase):
         self.assertIn('svalka.js',names)
         for name in sorted(names):
             with self.subTest(asset=name):
-                self.assertEqual(self.client.get('/control/static/'+name,base_url='https://proxy.example.com').status_code,200)
+                with self.client.get('/control/static/'+name,base_url='https://proxy.example.com') as response:
+                    self.assertEqual(response.status_code,200)
 
 if __name__=='__main__':unittest.main()

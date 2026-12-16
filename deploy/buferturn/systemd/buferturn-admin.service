@@ -1,0 +1,32 @@
+[Unit]
+Description=Private BuferTURN invitation authority
+Requisite=buferturn.service
+After=buferturn.service
+PartOf=buferturn.service
+
+[Service]
+Type=simple
+User=buferturn
+Group=buferturn
+WorkingDirectory=/opt/buferturn
+Environment=PYTHONPATH=/opt/buferturn
+ExecStart=/opt/buferturn/.venv/bin/python -B /opt/buferturn-admin/admission.py --db /var/lib/buferturn/relay.sqlite --client-user relayadmin
+StateDirectory=buferturn
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+TasksMax=8
+MemoryMax=48M
+LimitCORE=0
