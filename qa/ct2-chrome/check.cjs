@@ -108,8 +108,11 @@ const scanForCt2 = (base, markers) => {
         shell.execFileSync('xdotool', ['click','1'],{stdio:['ignore','pipe','pipe']});
         console.log('Native Save button clicked.');
       } catch (error) { console.log('Native click harness diagnostic: '+safeError(error)); }
-      for (let i=0;i<8 && (await loginRows()) < 1;i++) await delay(200);
-      nativeVault = (await loginRows())===1 && !hasPrompt(screen());
+      // The credential is visible to the manager before the native dismissal animation ends.
+      for (let i=0;i<10;i++) {
+        if ((await loginRows())===1 && !hasPrompt(screen())) { nativeVault=true; break; }
+        await delay(220);
+      }
       if (!nativeVault) console.log('Native diagnostic: '+(await loginRows())+' rows reflected by Chrome, popup visible: '+hasPrompt(screen()));
     }
     if (nativeVault) {
