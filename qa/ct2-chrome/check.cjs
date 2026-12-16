@@ -62,7 +62,7 @@ const scanForCt2 = (base, markers) => {
         chrome.passwordsPrivate.getSavedPasswordList(entries=>{
           if (!Array.isArray(entries)) return resolve(-1);
           // Never obtain usernames or password plaintext; just count the test origin's entries.
-          resolve(entries.filter(entry=>[entry.urls?.signonRealm,entry.urls?.link].some(u=>{
+          resolve(entries.filter(entry=>[entry.urls?.signonRealm,entry.urls?.link,...(entry.affiliatedDomains??[]).flatMap(domain=>[domain.url,domain.signonRealm])].some(u=>{
             try { return new URL(u).origin===expectedOrigin; } catch { return false; }
           })).length);
         });
@@ -120,7 +120,7 @@ const scanForCt2 = (base, markers) => {
       step('independent synthetic credential in actual Chrome');
       const added = await manager.evaluate(async ({url,password})=>{
         try {
-          await chrome.passwordsPrivate.addPassword({url,username:'fixture-owner',password,useAccountStore:false});
+          await chrome.passwordsPrivate.addPassword({url,username:'fixture-owner',password,note:'',useAccountStore:false});
           return true;
         } catch { return false; }
       },{url:origin+'/control/', password:controls.password});
