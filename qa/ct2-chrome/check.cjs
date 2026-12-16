@@ -27,7 +27,7 @@ function screen(fine=false) {
 const words = rows => rows.map(r=>r.word).filter(Boolean).join(' ');
 const hasPrompt = rows => /\b(?:save|update|replace|change)(?: (?!(?:password|passcode)\b)[a-z]+){0,3} (?:password|passcode)\b|\bnever\b.*\bsave\b/u.test(words(rows));
 const delay = ms => new Promise(r => setTimeout(r,ms));
-const loginRows = () => parseInt(shell.execFileSync('python3',['-c',[
+const readRows = () => parseInt(shell.execFileSync('/usr/bin/python3',['-c',[
   'import sys, sqlite3, pathlib',
   'paths = [p for p in pathlib.Path(sys.argv[1]).rglob("Login Data*") if p.name in ("Login Data","Login Data For Account") and p.is_file()]',
   'count = 0',
@@ -35,7 +35,10 @@ const loginRows = () => parseInt(shell.execFileSync('python3',['-c',[
   '  with sqlite3.connect("file:"+str(p)+"?mode=ro", uri=True, timeout=4) as c:',
   '    if c.execute("SELECT COUNT(*) FROM sqlite_master WHERE name=?", ("logins",)).fetchone()[0]: count += c.execute("SELECT count(*) FROM logins WHERE length(password_value)>0").fetchone()[0]',
   'print(count)'
-].join('\n'),dir + '/profile',origin],{stdio:['ignore','pipe','ignore']}).toString(),10);
+].join('\n'),dir + '/profile',origin],{stdio:['ignore','pipe','pipe']}).toString(),10);
+let lastNativeCheckError = '';
+const safeError = err => [err.code ?? err.name, err.status ?? '', String(err.stderr ?? '').match(/(?:SyntaxError|OperationalError|unable to open database|database is locked|XTEST|Can't open display|unknown command|command not found)/ig)?.join(',') ?? ''].join(' ');
+const loginRows = () => { try { return readRows(); } catch (err) { lastNativeCheckError=safeError(err); return 0; } };
 const nativeKey = (...key) => shell.execFileSync('xdotool', ['key', '--clearmodifiers', ...key], {stdio:'ignore'});
 const scanForCt2 = (base, markers) => {
   let n=0;
@@ -93,15 +96,20 @@ const scanForCt2 = (base, markers) => {
     const safeLabels = labels.filter(r => ['save','password','never','update','not','now','cancel','username','manage','device','account'].includes(r.word)).map(r => r.word+'@'+r.x+','+r.y).join(' ');
     console.log('Native cues (positions only): '+safeLabels);
     if (save) {
-      shell.execFileSync('xdotool', ['mousemove',String(Math.round(save.x+save.w/2)),String(Math.round(save.y+save.h/2)),'click','1'],{stdio:'ignore'});
+      try {
+        shell.execFileSync('xdotool', ['mousemove',String(Math.round(save.x+save.w/2)),String(Math.round(save.y+save.h/2))],{stdio:['ignore','pipe','pipe']});
+        shell.execFileSync('xdotool', ['click','1'],{stdio:['ignore','pipe','pipe']});
+        console.log('Native Save button clicked.');
+      } catch (error) { console.log('Native click harness diagnostic: '+safeError(error)); }
       for (let i=0;i<20 && loginRows() < 1;i++) await delay(200);
       nativeVault = loginRows()===1 && !hasPrompt(screen());
+      if (!nativeVault) console.log('Native diagnostic: '+loginRows()+' rows, popup visible: '+hasPrompt(screen())+', '+lastNativeCheckError);
     }
     if (nativeVault) {
       confirm(true, 'native Save creates exactly one dummy Chrome vault entry and dismisses the owner password prompt');
     } else {
       console.log('LIMIT: native save UI seen, but vault write not confirmed. Continue the paste checks; replacement with an existing vault entry is NOT established.');
-      nativeKey('Escape');
+      try { nativeKey('Escape'); } catch (err) { console.log('Native Escape harness diagnostic: '+safeError(err)); }
       await p.bringToFront();
     }
   } else {
@@ -153,8 +161,10 @@ const scanForCt2 = (base, markers) => {
   confirm(await L('manual').isHidden() && await L('paste-manual').evaluate(e=>document.activeElement===e), 'Escape closes fallback and restores trigger focus');
   await writeClip(known[0]);
   await L('paste-manual').click();
-  if (mode==='headed') nativeKey('ctrl+v');
-  else await L('manual-entry').press('Control+v');
+  if (mode==='headed') {
+    try { nativeKey('ctrl+v'); }
+    catch (err) { console.log('Physical-key helper unavailable in fixture: '+safeError(err)); await L('manual-entry').press('Control+v'); }
+  } else await L('manual-entry').press('Control+v');
   await assertAccepted();
   await L('issue-button').click();
   await L('result').waitFor({state:'visible'});
