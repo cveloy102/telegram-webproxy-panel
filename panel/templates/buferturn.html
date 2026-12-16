@@ -28,23 +28,34 @@
 <section class="fc-rule bt-section" aria-labelledby="bt-issue-title">
 <div><h3 id="bt-issue-title">Выдать приглашение</h3>
 <p class="fc-muted">Выбери нужную ленту. Код действует 24 часа и подключает одно устройство.</p></div>
+<div id="bt-issue-controls">
 <form id="bt-issue" autocomplete="off">
 <label for="bt-feed">Лента</label><select id="bt-feed" disabled><option value="">Нет доступных лент</option></select>
 <label for="bt-issue-mode">У кого ключ</label>
 <select id="bt-issue-mode" disabled><option value="here">Ключ у меня</option><option value="offline">Есть только отпечатки</option></select>
-<div id="bt-issue-here">
-<label for="bt-previous">Сохранённый код этой ленты</label>
-<input id="bt-previous" type="password" maxlength="91" placeholder="ct2.…" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="bt-local-key" disabled>
-<p id="bt-local-key" class="fc-muted">Код читается только на этом устройстве. Подойдёт даже старый использованный код той же ленты.</p>
-</div>
 <div id="bt-issue-offline" hidden>
 <label for="bt-issue-space">Отпечаток ленты</label><input id="bt-issue-space" maxlength="64" autocomplete="off" spellcheck="false" autocapitalize="off">
 <label for="bt-issue-invite">Отпечаток приглашения</label><input id="bt-issue-invite" maxlength="64" autocomplete="off" spellcheck="false" autocapitalize="off">
 <p class="fc-muted">Вставь два отпечатка из локального генератора, не полный код ct2.</p>
 </div>
-<button type="submit" class="fc-button fc-primary" id="bt-issue-button" disabled>Выдать приглашение</button>
-<button type="button" class="fc-button" id="bt-retry" hidden>Повторить выдачу</button>
 </form>
+<div id="bt-issue-here">
+<p id="bt-local-key" class="fc-muted" role="status">Скопируй резервный код или старое использованное приглашение выбранной ленты.</p>
+<div id="bt-key-actions" class="bt-key-actions">
+<button type="button" class="fc-button" id="bt-paste-key" aria-describedby="bt-local-key" disabled>Вставить ключ ленты</button>
+<button type="button" class="fc-button" id="bt-paste-manual" aria-controls="bt-manual" aria-expanded="false" disabled>Вставить вручную</button>
+</div>
+<div id="bt-manual" hidden>
+<label for="bt-manual-entry">Вставь сохранённый ключ ленты</label>
+<p id="bt-manual-hint" class="fc-muted">Ctrl+V, ⌘V или «Вставить» в меню. Сам код не появится в поле.</p>
+<textarea id="bt-manual-entry" rows="1" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="bt-manual-hint" translate="no"></textarea>
+<button type="button" class="fc-button" id="bt-cancel-paste">Отмена</button>
+</div>
+<button type="button" class="fc-button" id="bt-drop-key" hidden>Забыть ключ</button>
+</div>
+<button type="submit" class="fc-button fc-primary" form="bt-issue" id="bt-issue-button" disabled>Выдать приглашение</button>
+<button type="button" class="fc-button" id="bt-retry" hidden>Повторить выдачу</button>
+</div>
 <div id="bt-result" hidden>
 <p id="bt-expiry"></p>
 <p id="bt-result-hint" class="fc-muted"></p>
@@ -66,7 +77,7 @@
 <p class="fc-muted">Для чужой ленты попроси только её отпечаток из локального генератора. Сам ключ должен остаться у владельца.</p>
 </div>
 <div id="bt-recovery" hidden>
-<p class="fc-muted">Сохрани этот код в своём менеджере паролей. Он восстанавливает ключ ленты, но сам не даёт подключиться к серверу. Сервер не сможет вернуть потерянный ключ.</p>
+<p class="fc-muted">Сохрани этот резервный код отдельной защищённой заметкой, не вместо пароля панели. Он восстанавливает ключ ленты, но сам не подключает устройство. Сервер не сможет вернуть потерянный ключ.</p>
 <button id="bt-recovery-reveal" class="fc-button" type="button" aria-controls="bt-recovery-code" aria-expanded="false">Показать код восстановления</button>
 <code id="bt-recovery-code" tabindex="0" translate="no" hidden></code>
 <label class="bt-check"><input id="bt-recovery-saved" type="checkbox"> Я сохранил код восстановления</label>

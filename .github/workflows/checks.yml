@@ -68,6 +68,7 @@ jobs:
           /usr/bin/python3 -m zipfile -e "$archive" "$work/stock"
           BUFER_STOCK_DIR="$work/stock" BUFER_REQUIRE_LISTENER=1 /usr/bin/python3 -B deploy/buferturn/test_admission.py
           node --check panel/static/buferturn.js
+          node tests/test_buferturn_key.js
       - name: Cascade restart keeps the AWG engine's runtime folder
         run: sudo /usr/bin/python3 tests/smoke_cascade_restart.py
       - name: Isolated real cascade routing and outage protection

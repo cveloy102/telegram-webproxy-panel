@@ -5,14 +5,18 @@
 
   const digest = /^[a-f0-9]{64}$/u;
   const secretLike = /(?:ct1|ct2|dt2)\./iu;
+  const invalidSavedCode = 'Вставь полный действительный код ct2. этой ленты.';
+  const pastePrompt = 'Скопируй резервный код или старое использованное приглашение выбранной ленты.';
   const codePattern = /^ct2\.([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/u;
   const readyCrypto = location.protocol === 'https:' && self === top && isSecureContext && Boolean(globalThis.crypto?.subtle);
   const encoder = new TextEncoder();
   const csrf = document.querySelector('meta[name="csrf"]').content;
   let feeds = [], ready = false, busy = false, generation = 0;
   let draft = null, local = null, pending = null, result = null, expiryTimer, draftTimer;
+  let keyTurn = 0, manualOpen = false;
   const nodes = Object.fromEntries([
-    'status', 'error', 'refresh', 'address', 'issue', 'feed', 'issue-mode', 'previous', 'local-key',
+    'status', 'error', 'refresh', 'address', 'issue', 'feed', 'issue-mode', 'local-key',
+    'key-actions', 'paste-key', 'paste-manual', 'manual', 'manual-entry', 'cancel-paste', 'drop-key',
     'issue-here', 'issue-offline', 'issue-space', 'issue-invite', 'issue-button', 'retry',
     'result', 'expiry', 'result-hint', 'reveal', 'code', 'clear-result', 'create', 'name',
     'create-mode', 'create-offline', 'create-space', 'recovery', 'recovery-code', 'recovery-reveal',
@@ -20,6 +24,9 @@
   ].map(id => [id, b(id)]));
 
   class Retryable extends Error {}
+  class ApiError extends Error {
+    constructor(message, code) { super(message); this.code = code; }
+  }
   const hint = text => { nodes.status.textContent = text; };
   const error = text => { nodes.error.textContent = text; };
   const notTrusted = 'Генерация возможна только на доверенной HTTPS-странице. Используй локальный генератор и отпечатки.';
@@ -31,14 +38,14 @@
     const input = Uint8Array.from(atob(part.replaceAll('-', '+').replaceAll('_', '/') + '='), c => c.charCodeAt(0));
     if (input.length !== 32 || encoded(input) !== part) {
       input.fill(0);
-      throw new Error('Введи полный действительный код ct2. этой ленты.');
+      throw new Error(invalidSavedCode);
     }
     return input;
   }
 
   function seedFrom(code) {
-    const match = codePattern.exec(code.trim());
-    if (!match || match[1] === match[2]) throw new Error('Введи полный действительный код ct2. этой ленты.');
+    const match = typeof code === 'string' && code.length <= 4096 && codePattern.exec(code.trim());
+    if (!match || match[1] === match[2]) throw new Error(invalidSavedCode);
     const proof = decodePart(match[2]);
     proof.fill(0);
     return decodePart(match[1]);
@@ -82,7 +89,7 @@
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) throw new Error('Войди в панель заново.');
         if (response.status === 503) throw new Retryable(body.message || noResponse);
-        throw new Error(body.message || body.error || 'Запрос не выполнен (HTTP ' + response.status + ').');
+        throw new ApiError(body.message || body.error || 'Запрос не выполнен (HTTP ' + response.status + ').', body.error);
       }
       return body;
     } catch (reason) {
@@ -96,11 +103,18 @@
   function render() {
     const issueOffline = nodes['issue-mode'].value === 'offline';
     const createOffline = nodes['create-mode'].value === 'offline';
-    const currentKey = local && local.id === nodes.feed.value;
+    const currentKey = haveLocalKey();
     const haveFeed = feeds.length > 0;
     for (const id of ['name','create-mode','create-space']) nodes[id].disabled = !ready || busy || (Boolean(draft) && id !== 'name');
     for (const id of ['feed','issue-mode','issue-space','issue-invite']) nodes[id].disabled = !ready || busy || !haveFeed;
-    nodes.previous.disabled = !ready || busy || !haveFeed || Boolean(currentKey);
+    const canPaste = Boolean(keyTarget());
+    nodes['key-actions'].hidden = currentKey;
+    nodes['paste-key'].disabled = !canPaste;
+    nodes['paste-manual'].disabled = !canPaste;
+    nodes['paste-manual'].setAttribute('aria-expanded', String(manualOpen && canPaste));
+    nodes.manual.hidden = !manualOpen || !canPaste;
+    nodes['drop-key'].hidden = !currentKey;
+    nodes['drop-key'].disabled = busy || Boolean(pending);
     nodes['issue-here'].hidden = issueOffline;
     nodes['issue-offline'].hidden = !issueOffline;
     nodes['create-offline'].hidden = !createOffline;
@@ -112,9 +126,11 @@
     nodes['recovery-reveal'].setAttribute('aria-expanded', String(Boolean(showDraft)));
     nodes['recovery-saved'].disabled = busy;
     nodes.discard.disabled = busy;
-    nodes['local-key'].textContent = currentKey ? 'Ключ есть в памяти этой вкладки. Повторно вводить код не нужно.' :
-      'Код читается только на этом устройстве. Подойдёт даже старый использованный код той же ленты.';
-    nodes['issue-button'].disabled = !ready || busy || !haveFeed || (!issueOffline && !readyCrypto) || Boolean(pending);
+    const keyStatus = currentKey ?
+      'Ключ принят. Соответствие выбранной ленте проверится при выдаче.' :
+      readyCrypto ? pastePrompt : notTrusted;
+    if (nodes['local-key'].textContent !== keyStatus) nodes['local-key'].textContent = keyStatus;
+    nodes['issue-button'].disabled = !ready || busy || !haveFeed || (!issueOffline && (!readyCrypto || !currentKey)) || Boolean(pending);
     nodes['create-button'].disabled = !ready || busy || (!createOffline && !readyCrypto) || Boolean(draft && !nodes['recovery-saved'].checked);
     nodes['create-button'].textContent = createOffline || draft ? 'Создать ленту' : 'Подготовить ключ';
     nodes.refresh.disabled = busy;
@@ -146,10 +162,50 @@
     nodes['recovery-code'].textContent = '';
   }
 
-  function clearSecrets(keepDraft = false) {
-    generation++;
+  function haveLocalKey() {
+    return Boolean(local && local.id === nodes.feed.value);
+  }
+
+  function keyTarget() {
+    return readyCrypto && ready && !busy && !pending && !document.hidden &&
+      nodes['issue-mode'].value === 'here' && !haveLocalKey() ? nodes.feed.value : '';
+  }
+
+  function cancelKeyInput() {
+    keyTurn++;
+    manualOpen = false;
+    nodes['manual-entry'].value = '';
+  }
+
+  function clearLocalKey() {
+    cancelKeyInput();
     local?.seed.fill(0);
     local = null;
+  }
+
+  function acceptPastedKey(raw, id, turn) {
+    if (turn !== keyTurn || keyTarget() !== id) return;
+    error('');
+    let seed;
+    try { seed = seedFrom(raw); }
+    catch { error(invalidSavedCode); return; }
+    clearLocalKey();
+    local = {id, seed};
+    render();
+    nodes['issue-button'].focus();
+  }
+
+  function openManualPaste() {
+    if (!keyTarget()) return;
+    cancelKeyInput();
+    manualOpen = true;
+    render();
+    nodes['manual-entry'].focus();
+  }
+
+  function clearSecrets(keepDraft = false) {
+    generation++;
+    clearLocalKey();
     if (keepDraft && draft) {
       draft.shown = false;
       draft.hiddenAt = Date.now();
@@ -157,7 +213,6 @@
       draftTimer = setTimeout(() => { discardDraft(); render(); }, 120000);
     } else discardDraft();
     pending = null;
-    nodes.previous.value = '';
     for (const id of ['name','create-space','issue-space','issue-invite']) {
       if (secretLike.test(nodes[id].value)) nodes[id].value = '';
     }
@@ -170,10 +225,12 @@
     if (feeds.length) nodes.feed.replaceChildren(...feeds.map(feed => new Option(feed.name, feed.id)));
     else nodes.feed.replaceChildren(new Option('Сначала создай ленту', ''));
     if (feeds.some(feed => feed.id === prefer)) nodes.feed.value = prefer;
+    if (local && local.id !== nodes.feed.value) clearLocalKey();
   }
 
   async function refresh() {
     if (busy) return;
+    cancelKeyInput();
     busy = true;
     error('');
     render();
@@ -206,6 +263,7 @@
       error('Проверь название ленты. Не вставляй туда секретный код.');
       return;
     }
+    cancelKeyInput();
     busy = true;
     error('');
     clearResult();
@@ -232,13 +290,12 @@
       const feed = await api('feeds', {name,space});
       roster([...feeds.filter(row => row.id !== feed.id),feed], feed.id);
       if (turn === generation) {
-        local?.seed.fill(0);
+        clearLocalKey();
         local = offline ? null : {id:feed.id, seed:submitted.seed.slice()};
       }
       if (draft === submitted) discardDraft();
       nodes.name.value = '';
       nodes['create-space'].value = '';
-      nodes.previous.value = '';
       nodes['issue-mode'].value = offline ? 'offline' : 'here';
       pending = null;
       hint('Лента создана. Теперь можно выдать приглашение.');
@@ -274,6 +331,7 @@
       if (turn !== generation) return;
       if (reason instanceof Retryable) pending = entry;
       else pending = null;
+      if (entry.code && reason.code === 'conflict') clearLocalKey();
       error(reason.message);
     }
   }
@@ -293,8 +351,8 @@
         entry = {id, space:asDigest(nodes['issue-space'].value), invite:asDigest(nodes['issue-invite'].value)};
       } else {
         if (!readyCrypto) throw new Error(notTrusted);
-        seed = local && local.id === id ? local.seed.slice() : seedFrom(nodes.previous.value);
-        nodes.previous.value = '';
+        if (!haveLocalKey()) throw new Error('Сначала вставь ключ выбранной ленты.');
+        seed = local.seed.slice();
         entry = {id, ...await fingerprints(seed, true)};
       }
       if (turn === generation) await submitInvite(entry, turn);
@@ -312,18 +370,59 @@
     finally { busy = false; render(); }
   });
 
-  nodes.feed.addEventListener('change', () => {
-    nodes.previous.value = '';
+  nodes['paste-key'].addEventListener('click', async event => {
+    const id = keyTarget();
+    if (!event.isTrusted || !id) return;
+    cancelKeyInput();
+    error('');
+    render();
+    const turn = keyTurn;
+    let raw;
+    try { raw = await navigator.clipboard.readText(); }
+    catch {
+      if (turn !== keyTurn || keyTarget() !== id) return;
+      error('Браузер не дал прочитать буфер. Вставь ключ вручную.');
+      openManualPaste();
+      return;
+    }
+    acceptPastedKey(raw, id, turn);
+  });
+
+  nodes['paste-manual'].addEventListener('click', () => { error(''); openManualPaste(); });
+  const closeManual = () => { cancelKeyInput(); render(); nodes['paste-manual'].focus(); };
+  nodes['cancel-paste'].addEventListener('click', closeManual);
+  nodes.manual.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); closeManual(); }
+  });
+  const manualEntry = nodes['manual-entry'];
+  // Paste sink only: consume plain text before it can enter any form or DOM value.
+  // Clear unexpected composition/autofill input too. It is never a credential field.
+  manualEntry.addEventListener('beforeinput', event => event.preventDefault());
+  manualEntry.addEventListener('drop', event => event.preventDefault());
+  manualEntry.addEventListener('input', () => { manualEntry.value = ''; });
+  manualEntry.addEventListener('paste', event => {
+    event.preventDefault();
+    manualEntry.value = '';
+    const id = keyTarget();
+    if (!event.isTrusted || !id || !manualOpen) return;
+    acceptPastedKey(event.clipboardData?.getData('text/plain'), id, ++keyTurn);
+  });
+  nodes['drop-key'].addEventListener('click', () => {
+    clearLocalKey();
+    error('');
+    render();
+    nodes['paste-key'].focus();
+  });
+
+  const resetIssue = () => {
+    clearLocalKey();
     pending = null;
     clearResult();
+    error('');
     render();
-  });
-  nodes['issue-mode'].addEventListener('change', () => {
-    nodes.previous.value = '';
-    pending = null;
-    clearResult();
-    render();
-  });
+  };
+  nodes.feed.addEventListener('change', resetIssue);
+  nodes['issue-mode'].addEventListener('change', resetIssue);
   nodes['create-mode'].addEventListener('change', () => { discardDraft(); render(); });
   nodes['recovery-saved'].addEventListener('change', render);
   nodes['recovery-reveal'].addEventListener('click', () => {
