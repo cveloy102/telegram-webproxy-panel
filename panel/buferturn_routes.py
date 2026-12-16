@@ -4,8 +4,10 @@ import json
 import os
 import re
 import socket
+import stat
 import unicodedata
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from flask import abort, jsonify, redirect, render_template, request
@@ -15,6 +17,9 @@ FEED_ID = re.compile(r"[a-f0-9]{12}4[a-f0-9]{3}[89ab][a-f0-9]{15}", re.ASCII)
 CODE = re.compile(r"(?:ct1|ct2|dt2)\.", re.IGNORECASE | re.ASCII)
 HTTPS_ADDRESS = re.compile(r"https://[a-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9_-]+)*", re.ASCII)
 MAX_REPLY = 16384
+FILE_CONFIG_VERSION = 1
+PANEL_CONFIG_PATH = Path("/etc/relay-panel-buferturn/panel.json")
+INSTALLED_SOCKET = "/run/buferturn-admin/control.sock"
 ERRORS = {
     "invalid_request": (400, "Проверь название и отпечатки. Полный код сюда не нужен."),
     "not_found": (404, "Лента не найдена. Обнови список."),
@@ -35,9 +40,32 @@ class Refusal(Exception):
         self.code = error
 
 
+def file_config():
+    try:
+        # The installer atomically publishes a root-managed, bounded, non-secret
+        # file. The panel loads it on the next request without a process restart.
+        with os.fdopen(os.open(PANEL_CONFIG_PATH, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return "", ""
+            raw = f.read(1025)
+            if len(raw) > 1024:
+                return "", ""
+            value = json.loads(raw)
+        if (isinstance(value, dict) and set(value) == {"address", "socket"}
+                and isinstance(value["address"], str) and value["socket"] == INSTALLED_SOCKET):
+            return value["address"], value["socket"]
+    except (OSError, ValueError, RecursionError):
+        pass
+    return "", ""
+
+
 def config():
-    address = os.getenv("RELAY_BUFER_ADDRESS", "")
-    path = os.getenv("RELAY_BUFER_SOCKET", "")
+    env_address, env_socket = os.getenv("RELAY_BUFER_ADDRESS"), os.getenv("RELAY_BUFER_SOCKET")
+    if env_address is not None or env_socket is not None:
+        # Preserve existing manual deployments and explicit overrides.
+        address, path = env_address or "", env_socket or ""
+    else:
+        address, path = file_config()
     if (len(address) > 400 or not HTTPS_ADDRESS.fullmatch(address)
             or not path.startswith("/") or len(os.fsencode(path)) > 103
             or ".." in path.split("/") or "\x00" in path):

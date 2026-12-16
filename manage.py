@@ -50,6 +50,7 @@ HELP='''AutoTURN relay — команды на сервере (нужен root):
 
   relay-panel update       обновить панель до последней версии
   relay-panel menu         меню установщика: обновить, проверить, добавить компонент
+  relay-panel add-buferturn добавить только сервер BuferTURN (без общего обновления)
   relay-panel status       состояние служб
   relay-panel setup-code   новый код первого входа (только пока владелец не создан)
   relay-panel backup       копия для отката на этом сервере (без шифрования)
@@ -279,6 +280,10 @@ def main():
     command=sys.argv[1] if len(sys.argv)>1 else 'status'
     if command in ('help','-h','--help'):print(HELP);return
     if os.geteuid()!=0:raise RuntimeError('Нужен root: sudo relay-panel '+(' '.join(sys.argv[1:])))
+    if command=='add-buferturn':
+        if len(sys.argv)!=2:raise ValueError('Команда не принимает адреса или ключи как аргументы: relay-panel add-buferturn')
+        launcher=P(__file__).resolve().with_name('installer.py')
+        os.execv('/usr/bin/python3',['/usr/bin/python3',str(launcher),'--add-buferturn'])
     if command in ('update','menu'):
         code=installer(['--update'] if command=='update' else [])
         if code:sys.exit(code)
