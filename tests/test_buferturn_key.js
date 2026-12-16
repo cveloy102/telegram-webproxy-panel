@@ -136,8 +136,12 @@ const keyAccepted = () => {
   await submit();
   assert.deepEqual(accepted, [room[0].id,room[1].id]);
 
+  click('reveal');
+  assert.match(b('code').textContent, /^ct2\./u);
   click('drop-key');
   keyMissing();
+  assert.equal(b('result').hidden, true);
+  assert.equal(b('code').textContent, '', 'forget clears the result that contains the same key');
   click('paste-manual');
   assert.equal(b('manual').hidden, false);
   assert.equal(b('manual').fire('keydown',{key:'Escape'}).event.prevented, true);

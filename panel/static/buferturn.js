@@ -114,7 +114,7 @@
     nodes['paste-manual'].setAttribute('aria-expanded', String(manualOpen && canPaste));
     nodes.manual.hidden = !manualOpen || !canPaste;
     nodes['drop-key'].hidden = !currentKey;
-    nodes['drop-key'].disabled = busy || Boolean(pending);
+    nodes['drop-key'].disabled = busy;
     nodes['issue-here'].hidden = issueOffline;
     nodes['issue-offline'].hidden = !issueOffline;
     nodes['create-offline'].hidden = !createOffline;
@@ -407,13 +407,6 @@
     if (!event.isTrusted || !id || !manualOpen) return;
     acceptPastedKey(event.clipboardData?.getData('text/plain'), id, ++keyTurn);
   });
-  nodes['drop-key'].addEventListener('click', () => {
-    clearLocalKey();
-    error('');
-    render();
-    nodes['paste-key'].focus();
-  });
-
   const resetIssue = () => {
     clearLocalKey();
     pending = null;
@@ -421,6 +414,7 @@
     error('');
     render();
   };
+  nodes['drop-key'].addEventListener('click', () => { resetIssue(); nodes['paste-key'].focus(); });
   nodes.feed.addEventListener('change', resetIssue);
   nodes['issue-mode'].addEventListener('change', resetIssue);
   nodes['create-mode'].addEventListener('change', () => { discardDraft(); render(); });
