@@ -5,13 +5,14 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const elements=new Map();
 const element=selector=>{
+  if(selector==='#dialogbody select[name="routing"]')return null;
   if(!elements.has(selector))elements.set(selector,{content:'csrf',innerHTML:'',textContent:'',disabled:false,open:false,style:{},addEventListener(){},replaceChildren(){},close(){this.open=false;},showModal(){this.open=true;}});
   return elements.get(selector);
 };
 const user=(id,name,online)=>({id,name,online,enabled:true,allowed:true,grp:'Семья',address:'10.77.0.2',today:100,month:200,up:50,down:150,created:1,last:1,expires:0,quota:0,enforce:false,history:[],routing:id==='one'?'ru_split':'cascade'});
 let response={host:'vpn.example.com',port:51820,paused:false,updated:1,telemetry_ok:true,routing:{ready:true,count:12987,fetched:1,checked:1,cascade_enabled:true,cascade_configured:true,can_rollback:true},users:[user('one','Первый',true),user('two','Второй <тест>',false)]};
-let fail=false;let copied='';const keyResponse={conf:'native config',vpn:'vpn://synthetic',filename:'Drug.vpn',enabled:true,qr:'fake-qr'};
-const context=vm.createContext({document:{querySelector:element},Intl,Date,Number,String,Set,Blob,URL,JSON,Error,console,navigator:{clipboard:{writeText:async text=>{copied=text;}}},setInterval(){},fetch:async(url,options)=>{if(fail)throw Error('Нет связи');return {ok:true,json:async()=>url.endsWith('/key')?{...keyResponse,filename:JSON.parse(options.body).format==='amnezia'?'Drug.vpn':'Drug.conf'}:response};}});
+let exitName='Нидерланды';let fail=false;let copied='';const keyResponse={conf:'native config',vpn:'vpn://synthetic',filename:'Drug.vpn',enabled:true,qr:'fake-qr'};
+const context=vm.createContext({document:{querySelector:element},AbortSignal,Intl,Date,Number,String,Set,Blob,URL,JSON,Error,console,navigator:{clipboard:{writeText:async text=>{copied=text;}}},setInterval(){},fetch:async(url,options)=>{if(fail)throw Error('Нет связи');if(url.endsWith('/cascade/state'))return {ok:true,json:async()=>({name:exitName})};return {ok:true,json:async()=>url.endsWith('/key')?{...keyResponse,filename:JSON.parse(options.body).format==='amnezia'?'Drug.vpn':'Drug.conf'}:response};}});
 vm.runInContext(fs.readFileSync(require('node:path').join(__dirname,'../panel/static/amnezia.js'),'utf8'),context);
 (async()=>{
   await vm.runInContext('refresh()',context);
@@ -23,11 +24,12 @@ vm.runInContext(fs.readFileSync(require('node:path').join(__dirname,'../panel/st
   assert.equal(element('#geo-rollback').disabled,false);
   element('#new').onclick();
   assert.match(element('#dialogbody').innerHTML,/value="ru_split" selected/);
+  assert.match(element('#dialogbody').innerHTML,/RU \+ Нидерланды/);
   vm.runInContext('close()',context);
   assert.match(element('#users').innerHTML,/● Онлайн/);
   element('#users').onclick({target:{closest:()=>({dataset:{user:'two'}})}});
   assert.match(element('#detail').innerHTML,/Второй &lt;тест&gt;/);
-  assert.match(element('#detail').innerHTML,/Всё через Норвегию/);
+  assert.match(element('#detail').innerHTML,/Всё через Нидерланды/);
   await element('#detail').onclick({target:{closest:()=>({dataset:{op:'rename',id:'two'}})}});
   assert.match(element('#dialogbody').innerHTML,/value="Второй &lt;тест&gt;"/);
   vm.runInContext('globalThis.savedAction=action;action=async p=>{globalThis.renamePayload=p;}',context);
@@ -35,6 +37,16 @@ vm.runInContext(fs.readFileSync(require('node:path').join(__dirname,'../panel/st
   assert.equal(context.renamePayload.op,'rename');assert.equal(context.renamePayload.id,'two');
   assert.equal(context.renamePayload.name,'Новое имя');
   vm.runInContext('action=savedAction;close()',context);
+  exitName='Узел <тест> & 2';
+  vm.runInContext('nextNameUpdate=0',context);
+  await vm.runInContext('refresh()',context);
+  assert.match(element('#detail').innerHTML,/Узел &lt;тест&gt; &amp; 2/);
+  element('#new').onclick();
+  assert.match(element('#dialogbody').innerHTML,/Узел &lt;тест&gt; &amp; 2/);
+  vm.runInContext('close();nextNameUpdate=0',context);
+  exitName='';
+  await vm.runInContext('refresh()',context);
+  assert.match(element('#detail').innerHTML,/Всё через каскад/);
   response.routing.cascade_enabled=false;
   await vm.runInContext('refresh()',context);
   assert.match(element('#users').innerHTML,/awg-route-direct[^>]*>RU<\/span>/);
