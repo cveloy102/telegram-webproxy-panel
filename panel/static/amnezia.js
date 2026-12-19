@@ -9,7 +9,21 @@ function graph(history){const days=[];for(let i=13;i>=0;i--){const day=new Date(
 function message(s){$('#message').textContent=s;}
 async function api(path,p){const r=await fetch('/control/api/awg/'+path,{method:p?'POST':'GET',headers:p?{'Content-Type':'application/json','X-CSRF-Token':csrf}:{},body:p?JSON.stringify(p):undefined});let d;try{d=await r.json();}catch{throw Error('Служба временно недоступна');}if(!r.ok)throw Error(d.error||'Запрос не выполнен');return d;}
 const hasCascade=()=>state?.routing?.cascade_configured===true;
-const routeLabel=mode=>!hasCascade()?'Прямой выход через сервер':mode==='ru_split'?'Российские IP через RU, остальное через Норвегию':'Всё через Норвегию';
+let exitName='', nextNameUpdate=0, pendingName=null;
+async function updateExitName(configured){
+  if(!configured){exitName='';nextNameUpdate=0;pendingName=null;return;}
+  if(!pendingName||Date.now()>=nextNameUpdate){
+    nextNameUpdate=Date.now()+60000;
+    pendingName=fetch('/control/api/cascade/state',{signal:globalThis.AbortSignal?.timeout?.(2500)})
+      .then(r=>r.ok?r.json():null)
+      .then(data=>typeof data?.name==='string'?data.name.trim():'')
+      .catch(()=>'');
+  }
+  exitName=await pendingName;
+}
+const exitLabel=()=>exitName||'каскад';
+const routeLabel=mode=>!hasCascade()?'Прямой выход через сервер':mode==='ru_split'?
+  'Российские IP через RU, остальные через '+exitLabel():'Всё через '+exitLabel();
 function routeBadge(u){
 if(!hasCascade())return '<span class="awg-route awg-route-direct" title="Прямой выход через сервер">DIRECT</span>';
 let label=u.routing==='ru_split'?'RU + EU':'EU',kind=u.routing==='ru_split'?'split':'eu',description=routeLabel(u.routing);
@@ -17,7 +31,7 @@ if(state.routing?.cascade_enabled===false){label='RU';kind='direct';description=
 if(u.routing==='ru_split'&&state.routing&&!state.routing.ready){label='БЛОК';kind='blocked';description='Нет исправной RU-базы: соединения профиля заблокированы';}
 return `<span class="awg-route awg-route-${kind}" title="${esc(description)}" aria-label="${esc(description)}">${label}</span>`;
 }
-const routeOptions=mode=>['ru_split','cascade'].map(x=>`<option value="${x}" ${x===mode?'selected':''}>${routeLabel(x)}</option>`).join('');
+const routeOptions=mode=>['ru_split','cascade'].map(x=>`<option value="${x}" ${x===mode?'selected':''}>${esc(x==='ru_split'?'RU + '+exitLabel():routeLabel(x))}</option>`).join('');
 function renderRouting(){
 const r=state.routing;
 $('#routing-panel').hidden=!hasCascade();
@@ -41,7 +55,7 @@ $('#updated').textContent=state.telemetry_ok?'Обновлено '+date(state.up
 $('#alerts').innerHTML=state.telemetry_ok?'':'<div class="fc-alert">Нет свежих данных AmneziaWG. Онлайн временно неизвестен; показаны последние сохранённые счётчики.</div>';
 $('#users').innerHTML=state.users.map(x=>`<button class="fc-user" data-user="${x.id}" aria-pressed="${selected===x.id}"><span class="fc-user-top"><span class="awg-user-title"><span class="fc-user-name">${esc(x.name)}</span>${routeBadge(x)}</span><span class="fc-status ${x.online&&state.telemetry_ok?'':'off'}">${esc(status(x))}</span></span><span class="fc-user-sub"><span>${esc(x.grp)} · ${esc(x.address)}</span><span>↓↑ ${bytes(x.up+x.down)}</span></span><span class="fc-user-sub">Последний обмен ключами: ${date(x.last)}</span></button>`).join('');
 if(!u){$('#detail').innerHTML='<h3>Выдай первый ключ</h3>';return;}
-$('#detail').innerHTML=`<div class="fc-label">AMNEZIAWG 3.1 / USER</div><h3 class="awg-user-title">${esc(u.name)} ${routeBadge(u)}</h3><p class="fc-status ${u.online&&state.telemetry_ok?'':'off'}">${esc(status(u))}</p><dl><dt>Группа</dt><dd>${esc(u.grp)}</dd><dt>Сервер</dt><dd>${esc(state.host)}:${state.port} / UDP</dd><dt>Адрес в VPN</dt><dd>${esc(u.address)}</dd><dt>Маршрутизация</dt><dd>${routeLabel(u.routing)}${u.routing_pending?' · применяется, соединения временно закрыты':''}</dd><dt>Сегодня</dt><dd>${bytes(u.today)}</dd><dt>За текущий месяц</dt><dd>${bytes(u.month)}</dd><dt>Всего</dt><dd>${bytes(u.up+u.down)}</dd><dt>Получено ↓ / отправлено ↑</dt><dd>${bytes(u.down)} / ${bytes(u.up)}</dd><dt>Последний обмен ключами</dt><dd>${date(u.last)}</dd><dt>Создан</dt><dd>${date(u.created)}</dd><dt>Действует до</dt><dd>${u.expires?date(u.expires):'Без срока'}</dd><dt>Лимит за весь срок ключа</dt><dd>${u.quota?bytes(u.quota):'Без лимита'}</dd><dt>При превышении</dt><dd>${u.enforce?'Отключать':'Предупреждать'}</dd></dl>${u.reason?'<p class="fc-risk">'+esc(u.reason)+'</p>':''}<div class="fc-actions">${[['key','Конфиг / QR'],['rename','Переименовать'],['toggle',u.enabled?'Приостановить':'Включить'],...(hasCascade()?[['routing','Маршрутизация'],['route_check','Проверить IP']]:[]),['limits','Срок / лимит'],['rotate','Заменить ключ'],['delete','Удалить профиль']].map(([op,label])=>`<button class="fc-button ${op==='delete'?'fc-risk':''}" data-op="${op}" data-id="${u.id}" ${busy?'disabled':''}>${label}</button>`).join('')}</div>${graph(u.history)}<p class="fc-muted">Онлайн — обмен ключами за последние 3 минуты. После отключения статус меняется с задержкой. Один профиль не показывает точное число устройств.</p>`;
+$('#detail').innerHTML=`<div class="fc-label">AMNEZIAWG 3.1 / USER</div><h3 class="awg-user-title">${esc(u.name)} ${routeBadge(u)}</h3><p class="fc-status ${u.online&&state.telemetry_ok?'':'off'}">${esc(status(u))}</p><dl><dt>Группа</dt><dd>${esc(u.grp)}</dd><dt>Сервер</dt><dd>${esc(state.host)}:${state.port} / UDP</dd><dt>Адрес в VPN</dt><dd>${esc(u.address)}</dd><dt>Маршрутизация</dt><dd>${esc(routeLabel(u.routing))}${u.routing_pending?' · применяется, соединения временно закрыты':''}</dd><dt>Сегодня</dt><dd>${bytes(u.today)}</dd><dt>За текущий месяц</dt><dd>${bytes(u.month)}</dd><dt>Всего</dt><dd>${bytes(u.up+u.down)}</dd><dt>Получено ↓ / отправлено ↑</dt><dd>${bytes(u.down)} / ${bytes(u.up)}</dd><dt>Последний обмен ключами</dt><dd>${date(u.last)}</dd><dt>Создан</dt><dd>${date(u.created)}</dd><dt>Действует до</dt><dd>${u.expires?date(u.expires):'Без срока'}</dd><dt>Лимит за весь срок ключа</dt><dd>${u.quota?bytes(u.quota):'Без лимита'}</dd><dt>При превышении</dt><dd>${u.enforce?'Отключать':'Предупреждать'}</dd></dl>${u.reason?'<p class="fc-risk">'+esc(u.reason)+'</p>':''}<div class="fc-actions">${[['key','Конфиг / QR'],['rename','Переименовать'],['toggle',u.enabled?'Приостановить':'Включить'],...(hasCascade()?[['routing','Маршрутизация'],['route_check','Проверить IP']]:[]),['limits','Срок / лимит'],['rotate','Заменить ключ'],['delete','Удалить профиль']].map(([op,label])=>`<button class="fc-button ${op==='delete'?'fc-risk':''}" data-op="${op}" data-id="${u.id}" ${busy?'disabled':''}>${label}</button>`).join('')}</div>${graph(u.history)}<p class="fc-muted">Онлайн — обмен ключами за последние 3 минуты. После отключения статус меняется с задержкой. Один профиль не показывает точное число устройств.</p>`;
 }
 async function showKey(u,format='awg'){
 try{
@@ -54,10 +68,21 @@ $('#export-format').onchange=async e=>{e.target.disabled=true;await showKey(u,e.
 if(amnezia)$('#copy-vpn').onclick=async()=>{try{await navigator.clipboard.writeText(d.vpn);$('#copy-status').textContent='Ключ скопирован';}catch{$('#vpn-key').focus();$('#vpn-key').select();$('#copy-status').textContent='Скопируй выделенный ключ вручную';}};
 }catch(error){message(error.message);}
 }
-async function refresh(){try{const next=await api('state');if(selectNew){const previous=new Set(state?.users.map(u=>u.id)||[]);selected=next.users.find(u=>!previous.has(u.id))?.id||selected;selectNew=false;}state=next;render();}catch(e){message(e.message);if(state){state.telemetry_ok=false;state.users.forEach(u=>u.online=false);render();}$('#new').disabled=true;$('#global').disabled=true;$('#geo-update').disabled=true;$('#geo-rollback').disabled=true;}}
+async function refresh(){try{const next=await api('state');await updateExitName(next.routing?.cascade_configured);if(selectNew){const previous=new Set(state?.users.map(u=>u.id)||[]);selected=next.users.find(u=>!previous.has(u.id))?.id||selected;selectNew=false;}state=next;render();}catch(e){message(e.message);if(state){state.telemetry_ok=false;state.users.forEach(u=>u.online=false);render();}$('#new').disabled=true;$('#global').disabled=true;$('#geo-update').disabled=true;$('#geo-rollback').disabled=true;}}
 let selectNew=false;
 function close(){if(downloadURL){URL.revokeObjectURL(downloadURL);downloadURL=null;}$('#dialog').close();$('#dialogbody').replaceChildren();}
-function modal(html){close();$('#dialogbody').innerHTML=html;$('#dialog').showModal();}
+function modal(html){close();$('#dialogbody').innerHTML=html;
+  const field=$('#dialogbody select[name="routing"]');
+  if(field){
+    const hint=document.createElement('p');
+    hint.className='fc-muted awg-route-hint';
+    hint.id='route-description';
+    field.setAttribute('aria-describedby',hint.id);
+    field.parentElement.insertAdjacentElement('afterend',hint);
+    field.onchange=()=>{hint.textContent=routeLabel(field.value);};
+    field.onchange();
+  }
+  $('#dialog').showModal();}
 async function action(p){if(busy)return;busy=true;if(state)render();try{const d=await api('action',p);selectNew=p.op==='create';message(d.notice||'Сохранено');close();}catch(e){message(e.message);}finally{busy=false;await refresh();}}
 $('#geo-update').onclick=()=>action({op:'geo_update'});
 $('#geo-rollback').onclick=()=>{if(confirm('Вернуть предыдущую RU-базу? Соединения раздельных профилей будут переподключены.'))action({op:'geo_rollback'});};
@@ -79,7 +104,7 @@ $('#routing-form').onsubmit=e=>{e.preventDefault();action({op,id:u.id,routing:e.
 if(op==='route_check'){
 if(!hasCascade())return;
 modal(`<h2>Проверить маршрут: ${esc(u.name)}</h2><form id="route-check"><label>IPv4 назначения<input name="address" placeholder="Например, 1.1.1.1" required maxlength="15" autocomplete="off"></label><button class="fc-button">Проверить</button><p id="route-result" role="status"></p></form>`);
-$('#route-check').onsubmit=async e=>{e.preventDefault();const out=$('#route-result');try{const d=await api('action',{op,id:u.id,address:e.target.elements.address.value});out.textContent=({ru:'Выход через RU',cascade:'Выход через Норвегию',blocked:'Соединение заблокировано'}[d.route]||'Неизвестный маршрут')+'. '+d.reason;}catch(error){out.textContent=error.message;}};return;
+$('#route-check').onsubmit=async e=>{e.preventDefault();const out=$('#route-result');try{const d=await api('action',{op,id:u.id,address:e.target.elements.address.value});out.textContent=({ru:'Выход через RU',cascade:'Выход через '+exitLabel(),blocked:'Соединение заблокировано'}[d.route]||'Неизвестный маршрут')+'. '+d.reason;}catch(error){out.textContent=error.message;}};return;
 }
 if(op==='toggle')return action({op,id:u.id,enabled:!u.enabled});
 if(op==='rotate'){if(confirm('Заменить ключ '+u.name+'? Прежний конфиг перестанет работать.'))return action({op,id:u.id});return;}

@@ -21,3 +21,15 @@ body{margin:0;background:#101113}#fsociety-preview .fc{max-width:1280px;margin:a
 #fsociety-preview .awg-dialog .fc-button{display:inline-flex;align-items:center;justify-content:center;justify-self:start;max-width:100%;white-space:normal}
 #fsociety-preview .awg-dialog #qr{display:block;justify-self:center;width:auto;max-width:100%;height:auto}
 #fsociety-preview .awg-dialog textarea{box-sizing:border-box;max-width:100%;resize:vertical}
+
+/* Keep the qWDTT route controls separate from the profile cards. */
+#fsociety-preview .qw-routing-panel{margin-bottom:22px;overflow-wrap:anywhere}
+#fsociety-preview .qw-routing-panel p:last-child{margin-bottom:0}
+#fsociety-preview .qw-routing{display:grid;grid-template-columns:minmax(0,460px) auto;justify-content:start;align-items:end;gap:12px}
+#fsociety-preview .qw-routing label{display:grid;gap:8px;min-width:0}
+#fsociety-preview .qw-routing select,#fsociety-preview .qw-routing .fc-button{min-width:0;min-height:44px;margin:0}
+#fsociety-preview .awg-dialog .awg-route-hint{margin:0;overflow-wrap:anywhere}
+@media(max-width:620px){
+  #fsociety-preview .qw-routing{grid-template-columns:minmax(0,1fr)}
+  #fsociety-preview .qw-routing .fc-button{width:100%;justify-content:center}
+}

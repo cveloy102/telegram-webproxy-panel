@@ -127,3 +127,32 @@ body{margin:0;background:#101113}
 #fsociety-preview .fc-management a:hover,#fsociety-preview .fc-management a[aria-current=page]{color:var(--fc-ink);border-color:var(--fc-ink)}
 #fsociety-preview .fc-navigation a:focus-visible{outline:2px solid var(--fc-red);outline-offset:3px}
 @media(max-width:720px){#fsociety-preview .fc-navigation{padding:18px 16px;gap:18px}#fsociety-preview .fc-protocol{padding:12px 8px;min-height:70px}#fsociety-preview .fc-protocol strong{font-size:13px}#fsociety-preview .fc-protocol span{font-size:10px}#fsociety-preview .fc-management{flex:1 1 100%}#fsociety-preview .fc-management a{flex:1;justify-content:center}}
+
+/* Shared panel header */
+#fsociety-preview .fc-credit{
+  display:flex;flex-direction:column;align-items:flex-start;white-space:nowrap;
+  border-left:1px solid var(--fc-line);padding-left:18px;margin-left:4px;
+  color:var(--fc-dim);font-size:12px;line-height:1.15
+}
+#fsociety-preview .fc-credit strong{color:var(--fc-red);font-size:15px;letter-spacing:.7px;font-weight:600}
+@media(max-width:520px){
+  #fsociety-preview .fc .fc-header:has(.fc-credit){padding:17px 14px;gap:12px}
+  #fsociety-preview .fc-header:has(.fc-credit) .fc-brand{font-size:21px}
+  #fsociety-preview .fc-header:has(.fc-credit) .fc-label{letter-spacing:.5px}
+  #fsociety-preview .fc-header:has(.fc-credit) .fc-logo{grid-template-columns:repeat(3,6px)}
+  #fsociety-preview .fc-header:has(.fc-credit) .fc-logo b{height:6px}
+  #fsociety-preview .fc-logout .fc-button{padding:8px 10px;min-height:44px}
+  #fsociety-preview .fc-credit{margin-left:0;padding-left:12px}
+  #fsociety-preview .fc-credit strong{font-size:14px}
+}
+@media(max-width:365px){
+  #fsociety-preview .fc .fc-header:has(.fc-credit){gap:8px;padding:16px 10px}
+  #fsociety-preview .fc-header:has(.fc-credit) .fc-label{font-size:10px;letter-spacing:.25px}
+  #fsociety-preview .fc-logout .fc-button{padding-inline:7px}
+  #fsociety-preview .fc-credit{padding-left:8px}
+}
+@media(max-width:330px){
+  #fsociety-preview .fc .fc-header:has(.fc-credit){display:grid;grid-template-columns:auto 1fr auto;row-gap:7px}
+  #fsociety-preview .fc-credit{flex-direction:row;align-items:baseline;gap:6px;grid-column:2/4;grid-row:2;border:0;padding:0}
+  #fsociety-preview .fc-logout{grid-column:3;grid-row:1}
+}
