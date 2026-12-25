@@ -6,13 +6,22 @@ const vm=require('node:vm');
 const elements=new Map();
 const element=selector=>{
   if(selector==='#dialogbody select[name="routing"]')return null;
-  if(!elements.has(selector))elements.set(selector,{content:'csrf',innerHTML:'',textContent:'',disabled:false,open:false,style:{},addEventListener(){},replaceChildren(){},close(){this.open=false;},showModal(){this.open=true;}});
+  if(!elements.has(selector))elements.set(selector,{content:'csrf',innerHTML:'',textContent:'',disabled:false,open:false,isConnected:true,style:{},removeAttribute(name){delete this[name];},addEventListener(){},replaceChildren(){
+    if(selector==='#dialogbody' && elements.has('#export-format')){
+      elements.get('#export-format').isConnected=false;
+      elements.delete('#export-format');
+    }
+  },close(){this.open=false;},showModal(){this.open=true;}});
   return elements.get(selector);
 };
 const user=(id,name,online)=>({id,name,online,enabled:true,allowed:true,grp:'Семья',address:'10.77.0.2',today:100,month:200,up:50,down:150,created:1,last:1,expires:0,quota:0,enforce:false,history:[],routing:id==='one'?'ru_split':'cascade'});
 let response={host:'vpn.example.com',port:51820,paused:false,updated:1,telemetry_ok:true,routing:{ready:true,count:12987,fetched:1,checked:1,cascade_enabled:true,cascade_configured:true,can_rollback:true},users:[user('one','Первый',true),user('two','Второй <тест>',false)]};
 let exitName='Нидерланды';let fail=false;let copied='';const keyResponse={conf:'native config',vpn:'vpn://synthetic',filename:'Drug.vpn',enabled:true,qr:'fake-qr'};
-const context=vm.createContext({document:{querySelector:element},AbortSignal,Intl,Date,Number,String,Set,Blob,URL,JSON,Error,console,navigator:{clipboard:{writeText:async text=>{copied=text;}}},setInterval(){},fetch:async(url,options)=>{if(fail)throw Error('Нет связи');if(url.endsWith('/cascade/state'))return {ok:true,json:async()=>({name:exitName})};return {ok:true,json:async()=>url.endsWith('/key')?{...keyResponse,filename:JSON.parse(options.body).format==='amnezia'?'Drug.vpn':'Drug.conf'}:response};}});
+const context=vm.createContext({document:{querySelector:element},AbortSignal,Intl,Date,Number,String,Set,Blob,URL,JSON,Error,console,navigator:{clipboard:{writeText:async text=>{copied=text;}}},setInterval(){},fetch:async(url,options)=>{if(fail)throw Error('Нет связи');
+if(url.endsWith('/key') && JSON.parse(options.body).format==='ru_beta'){
+  return {ok:true,json:async()=>({filename:'Drug-RU-Beta.conf',enabled:true,conf:'beta config'})};
+}
+if(url.endsWith('/cascade/state'))return {ok:true,json:async()=>({name:exitName})};return {ok:true,json:async()=>url.endsWith('/key')?{...keyResponse,filename:JSON.parse(options.body).format==='amnezia'?'Drug.vpn':'Drug.conf'}:response};}});
 vm.runInContext(fs.readFileSync(require('node:path').join(__dirname,'../panel/static/amnezia.js'),'utf8'),context);
 (async()=>{
   await vm.runInContext('refresh()',context);
@@ -63,13 +72,38 @@ vm.runInContext(fs.readFileSync(require('node:path').join(__dirname,'../panel/st
   assert.match(element('#dialogbody').innerHTML,/AmneziaWG/);
   assert.match(element('#dialogbody').innerHTML,/AmneziaVPN/);
   assert.equal(element('#download').download,'Drug.conf');
+  const switchExport=async value=>{
+    const target=element('#export-format');
+    target.value=value;
+    await target.onchange({target});
+  };
   const oldDownload=element('#download').href;
-  await element('#export-format').onchange({target:{value:'amnezia'}});
+  await switchExport('amnezia');
   assert.equal(element('#download').download,'Drug.vpn');
   assert.notEqual(element('#download').href,oldDownload);
   assert.match(element('#dialogbody').innerHTML,/vpn:\/\/synthetic/);
   await element('#copy-vpn').onclick();
   assert.equal(copied,'vpn://synthetic');
+  await switchExport('ru_beta');
+  const html=element('#dialogbody').innerHTML;
+  assert.match(html,/RU-Beta для iOS/);
+  assert.match(html,/AutoTurn/);
+  assert.match(html,/Claude Code/);
+  assert.match(html,/утечка IP/);
+  assert.doesNotMatch(html,/id="qr"|id="vpn-key"|id="copy-vpn"/);
+  assert.equal(element('#download').download,'Drug-RU-Beta.conf');
+  assert.equal(await (await fetch(element('#download').href)).text(),'beta config');
+  await switchExport('awg');
+  assert.equal(element('#download').download,'Drug.conf');
+  assert.match(element('#dialogbody').innerHTML,/id="qr"/);
+  const oldURL=element('#download').href;
+  const select=element('#export-format');
+  fail=true;
+  await switchExport('ru_beta');
+  fail=false;
+  assert.equal(select.value,'awg');
+  assert.equal(element('#download').href,oldURL);
+  assert.equal(element('#export-error').textContent,'Нет связи');
   vm.runInContext('close()',context);
   response.routing.cascade_configured=false;response.routing.cascade_enabled=false;
   await vm.runInContext('refresh()',context);
