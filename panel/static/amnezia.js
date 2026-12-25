@@ -57,16 +57,52 @@ $('#users').innerHTML=state.users.map(x=>`<button class="fc-user" data-user="${x
 if(!u){$('#detail').innerHTML='<h3>Выдай первый ключ</h3>';return;}
 $('#detail').innerHTML=`<div class="fc-label">AMNEZIAWG 3.1 / USER</div><h3 class="awg-user-title">${esc(u.name)} ${routeBadge(u)}</h3><p class="fc-status ${u.online&&state.telemetry_ok?'':'off'}">${esc(status(u))}</p><div class="rm-rate" data-rm-detail="${u.id}" data-down="${u.limit_down||0}" data-up="${u.limit_up||0}"></div><dl><dt>Группа</dt><dd>${esc(u.grp)}</dd><dt>Сервер</dt><dd>${esc(state.host)}:${state.port} / UDP</dd><dt>Адрес в VPN</dt><dd>${esc(u.address)}</dd><dt>Маршрутизация</dt><dd>${esc(routeLabel(u.routing))}${u.routing_pending?' · применяется, соединения временно закрыты':''}</dd><dt>Сегодня</dt><dd>${bytes(u.today)}</dd><dt>За текущий месяц</dt><dd>${bytes(u.month)}</dd><dt>Всего</dt><dd>${bytes(u.up+u.down)}</dd><dt>Получено ↓ / отправлено ↑</dt><dd>${bytes(u.down)} / ${bytes(u.up)}</dd><dt>Последний обмен ключами</dt><dd>${date(u.last)}</dd><dt>Создан</dt><dd>${date(u.created)}</dd><dt>Действует до</dt><dd>${u.expires?date(u.expires):'Без срока'}</dd><dt>Лимит за весь срок ключа</dt><dd>${u.quota?bytes(u.quota):'Без лимита'}</dd><dt>При превышении</dt><dd>${u.enforce?'Отключать':'Предупреждать'}</dd></dl>${u.reason?'<p class="fc-risk">'+esc(u.reason)+'</p>':''}<div class="fc-actions">${[['key','Конфиг / QR'],['rename','Переименовать'],['toggle',u.enabled?'Приостановить':'Включить'],...(hasCascade()?[['routing','Маршрутизация'],['route_check','Проверить IP']]:[]),['speed','Ограничение скорости'],['limits','Срок / лимит'],['rotate','Заменить ключ'],['delete','Удалить профиль']].map(([op,label])=>`<button class="fc-button ${op==='delete'?'fc-risk':''}" data-op="${op}" data-id="${u.id}" ${busy?'disabled':''}>${label}</button>`).join('')}</div>${graph(u.history)}<p class="fc-muted">Онлайн — обмен ключами за последние 3 минуты. После отключения статус меняется с задержкой. Один профиль не показывает точное число устройств.</p>`;
 }
-async function showKey(u,format='awg'){
+async function showKey(u,format='awg',previous=null){
 try{
-const d=await api('key',{id:u.id,format}),amnezia=format==='amnezia';
-modal(`<h2>${esc(u.name)}</h2>${d.enabled?'':'<p>Ключ сейчас приостановлен.</p>'}<label>Приложение<select id="export-format"><option value="awg" ${amnezia?'':'selected'}>AmneziaWG</option><option value="amnezia" ${amnezia?'selected':''}>AmneziaVPN</option></select></label><img alt="QR для ${amnezia?'AmneziaVPN':'AmneziaWG'}" id="qr"><p><a class="fc-button fc-primary" id="download">Скачать ${amnezia?'.vpn':'.conf'}</a></p>${amnezia?'<label>Ключ подключения<textarea id="vpn-key" class="hy-secret" rows="4" readonly>'+esc(d.vpn)+'</textarea></label><button class="fc-button" id="copy-vpn">Копировать ключ</button><p id="copy-status" role="status"></p>':''}<p class="fc-muted">${amnezia?'В актуальном AmneziaVPN с поддержкой AWG 3.1 добавь подключение: вставь ключ vpn://, импортируй файл .vpn или отсканируй QR.':'Импортируй .conf или QR в актуальный AmneziaWG с поддержкой AWG 3.1.'} Оба формата используют один профиль. Ключ, QR и файл содержат приватные данные: передавай их только владельцу доступа.</p>`);
-$('#qr').src='data:image/png;base64,'+d.qr;$('#qr').style.maxWidth='100%';
+const d=await api('key',{id:u.id,format}),amnezia=format==='amnezia',beta=format==='ru_beta';
+if(previous && !previous.isConnected)return;
+const info=beta?`
+  <p><strong>Для iPhone с AmneziaWG 3.1</strong><br>После импорта трафик к адресам из списка пойдёт напрямую через провайдера. Остальной трафик пойдёт через VPN.</p>
+  <details><summary>Что входит в RU-Beta</summary>
+    <p>Один набор исключений по IPv4 для магазинов, банков, операторов, видео и других сервисов, включая Wildberries, Ozon, Госуслуги и Кинопоиск. Адреса могут меняться, поэтому часть запросов может остаться в VPN.</p>
+    <p>Ключ, настройки DNS и маршруты IPv6 сохраняются. Файл слишком большой для QR-кода.</p>
+  </details>
+  <p><strong>Риск раскрытия IP.</strong> Исключения действуют во всех приложениях. Любой сервис на исключённом IP увидит адрес провайдера. Для Claude Code и других задач, где недопустима утечка IP, выбери стандартный .conf без исключений.</p>
+  <p class="fc-muted">На Android лучше исключать нужные приложения в AutoTurn или другом клиенте с такой функцией.</p>`
+  :`<img alt="QR для ${amnezia?'AmneziaVPN':'AmneziaWG'}" id="qr">`;
+modal(`<h2>${esc(u.name)}</h2>${d.enabled?'':'<p>Ключ сейчас приостановлен.</p>'}
+<label>Формат выдачи<select id="export-format">
+  <option value="awg" ${format==='awg'?'selected':''}>AmneziaWG · .conf + QR</option>
+  <option value="amnezia" ${amnezia?'selected':''}>AmneziaVPN · .vpn + QR</option>
+  <option value="ru_beta" ${beta?'selected':''}>RU-Beta для iOS · .conf</option>
+</select></label>
+${info}
+<p><a class="fc-button fc-primary" id="download">Скачать ${beta?'RU-Beta (.conf)':amnezia?'.vpn':'.conf'}</a></p>
+${amnezia?'<label>Ключ подключения<textarea id="vpn-key" class="hy-secret" rows="4" readonly>'+esc(d.vpn)+'</textarea></label><button class="fc-button" id="copy-vpn">Копировать ключ</button><p id="copy-status" role="status"></p>':''}
+<p class="fc-muted">${beta?'':amnezia?'В AmneziaVPN с поддержкой AWG 3.1 вставь ключ vpn://, импортируй .vpn или отсканируй QR. ':'Импортируй .conf или QR в AmneziaWG с поддержкой AWG 3.1. '}Все варианты содержат приватный ключ. Передавай их только владельцу доступа.</p>
+<p id="export-error" role="alert" hidden></p>`);
+if(!beta)$('#qr').src='data:image/png;base64,'+d.qr;
 downloadURL=URL.createObjectURL(new Blob([amnezia?d.vpn:d.conf],{type:'text/plain;charset=utf-8'}));
 $('#download').href=downloadURL;$('#download').download=d.filename;
-$('#export-format').onchange=async e=>{e.target.disabled=true;await showKey(u,e.target.value);e.target.disabled=false;};
+$('#export-format').onchange=async e=>{
+  const select=e.target;
+  select.disabled=true;
+  $('#download').removeAttribute('href');
+  await showKey(u,select.value,select);
+  if(select.isConnected){
+    select.value=format;
+    select.disabled=false;
+    $('#download').href=downloadURL;
+  }
+};
 if(amnezia)$('#copy-vpn').onclick=async()=>{try{await navigator.clipboard.writeText(d.vpn);$('#copy-status').textContent='Ключ скопирован';}catch{$('#vpn-key').focus();$('#vpn-key').select();$('#copy-status').textContent='Скопируй выделенный ключ вручную';}};
-}catch(error){message(error.message);}
+}catch(error){
+  if(!previous)message(error.message);
+  else if(previous.isConnected){
+    $('#export-error').textContent=error.message;
+    $('#export-error').hidden=false;
+  }
+}
 }
 async function refresh(){try{const next=await api('state');await updateExitName(next.routing?.cascade_configured);if(selectNew){const previous=new Set(state?.users.map(u=>u.id)||[]);selected=next.users.find(u=>!previous.has(u.id))?.id||selected;selectNew=false;}state=next;render();}catch(e){message(e.message);if(state){state.telemetry_ok=false;state.users.forEach(u=>u.online=false);render();}$('#new').disabled=true;$('#global').disabled=true;$('#geo-update').disabled=true;$('#geo-rollback').disabled=true;}}
 let selectNew=false;

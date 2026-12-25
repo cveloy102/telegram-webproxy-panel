@@ -44,16 +44,21 @@ def register(app,authorized,csrf):
         p=request.get_json(silent=True)
         if not isinstance(p,dict):abort(400)
         target=p.get('format','awg')
-        if target not in ('awg','amnezia'):abort(400)
+        if target not in ('awg','amnezia','ru_beta'):abort(400)
         try:
             result=helper({'op':'key','id':p.get('id')})
-            if target=='amnezia':
-                native_name=result['filename'].removesuffix('.conf')
-                result={**result,'vpn':vpn_key(result['conf'],result.get('name',native_name)),'filename':native_name+'.vpn'}
-            image=qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_L,box_size=6,border=4)
-            image.add_data(result.get('vpn',result['conf']));image.make(fit=True)
-            buffer=io.BytesIO();image.make_image().save(buffer,format='PNG')
-            response=jsonify(**result,qr=base64.b64encode(buffer.getvalue()).decode())
+            if target=='ru_beta':
+                # The expanded profile is too large for a QR code.
+                from awg_ru_beta import export
+                response=jsonify(export(result))
+            else:
+                if target=='amnezia':
+                    native_name=result['filename'].removesuffix('.conf')
+                    result={**result,'vpn':vpn_key(result['conf'],result.get('name',native_name)),'filename':native_name+'.vpn'}
+                image=qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_L,box_size=6,border=4)
+                image.add_data(result.get('vpn',result['conf']));image.make(fit=True)
+                buffer=io.BytesIO();image.make_image().save(buffer,format='PNG')
+                response=jsonify(**result,qr=base64.b64encode(buffer.getvalue()).decode())
             response.headers['Cache-Control']='no-store'
             return response
         except (OSError,ValueError) as e:return jsonify(error=str(e)),400

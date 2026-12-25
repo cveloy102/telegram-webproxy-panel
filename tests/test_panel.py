@@ -176,6 +176,34 @@ class PanelTests(unittest.TestCase):
             self.assertEqual(self.client.get('/control/api/awg/state',base_url=url).status_code,503)
         with self.client.get('/control/static/amnezia.js',base_url=url) as asset:self.assertEqual(asset.status_code,200)
 
+    def test_ru_beta_is_an_optional_read_only_awg_export(self):
+        from unittest.mock import patch
+        from test_amnezia_export import CONF
+        url='https://proxy.example.com'
+        path='/control/api/awg/key'
+        payload={'id':'u_one','format':'ru_beta'}
+        self.assertIn(self.client.post(path,base_url=url,json=payload).status_code,(401,403))
+        self.setup_owner()
+        self.assertEqual(self.client.post(path,base_url=url,json=payload).status_code,403)
+        page=self.client.get('/control/amnezia',base_url=url)
+        headers={'Origin':url,'X-CSRF-Token':re.search(r'name="csrf" content="([^"]+)"',page.text).group(1)}
+        profile={'conf':CONF,'filename':'Dlinnoe-imya.conf','name':'Друг','enabled':False}
+        with patch('awg_routes.helper',return_value=profile) as helper:
+            with patch('awg_routes.qrcode.QRCode',side_effect=AssertionError('No QR for RU-Beta')):
+                response=self.client.post(path,base_url=url,json=payload,headers=headers)
+            helper.assert_called_once_with({'op':'key','id':'u_one'})
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.headers['Cache-Control'],'no-store')
+            self.assertEqual(response.json['filename'],'Dlinnoe-RU-Beta.conf')
+            self.assertFalse(response.json['enabled'])
+            self.assertNotIn('qr',response.json)
+            self.assertNotIn('vpn',response.json)
+            self.assertIn('AllowedIPs = 0.0.0.0/',response.json['conf'])
+            standard=self.client.post(path,base_url=url,json={'id':'u_one'},headers=headers)
+            self.assertEqual(standard.json['conf'],CONF)
+            self.assertEqual(standard.json['filename'],profile['filename'])
+            self.assertTrue(standard.json['qr'])
+
     def test_qwdtt_auth_csrf_navigation_and_export(self):
         from unittest.mock import patch
         import qwdtt_routes
