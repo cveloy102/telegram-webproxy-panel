@@ -117,6 +117,68 @@ After=relay-cascade.service
     setup.run('sysctl', '-w', 'net.ipv4.ip_forward=1')
 
 
+EXIT_DIR = Path('/opt/relay-cascade')
+SAMPLER_UNIT = '/etc/systemd/system/relay-exit-monitor.service'
+
+
+def install_sampler(setup, source):
+    for name in ('host_metrics.py', 'monitor_guard.py'):
+        setup.write(EXIT_DIR / name, (source / 'panel' / name).read_text(), mode=0o644)
+    setup.write(SAMPLER_UNIT, '''[Unit]
+Description=Relay server resource sampler
+After=network.target relay-cascade-exit.service
+PartOf=relay-cascade-exit.service
+[Service]
+DynamicUser=yes
+RuntimeDirectoryMode=0750
+UMask=0027
+ExecStartPre=+/usr/bin/python3 /opt/relay-cascade/monitor_guard.py
+ExecStart=/usr/bin/python3 /opt/relay-cascade/host_metrics.py exit
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=10.78.254.1/32
+CapabilityBoundingSet=
+AmbientCapabilities=
+[Install]
+WantedBy=multi-user.target
+''', mode=0o644)
+
+
+def exit_menu(setup, source, update=False):
+    import fcntl
+    import subprocess
+    if os.geteuid()!=0 or not (ROOT/'private.key').is_file() or not (EXIT_DIR/'cascade_install.py').is_file():
+        raise RuntimeError('Проверь установку выходного узла и права root.')
+    while not update:
+        print('\nВыходной сервер каскада\n1. Состояние туннеля\n2. Обновить мониторинг\n3. Проверить мониторинг\n0. Выход')
+        choice = setup.ask('Выбор','0')
+        if choice=='0':return
+        if choice=='2':
+            update = setup.ask('Установить или обновить сборщик статистики? да / нет','нет',setup.yes_no)=='да'
+        elif choice in ('1','3'):
+            unit = 'relay-cascade-exit' if choice=='1' else 'relay-exit-monitor'
+            subprocess.run(['systemctl','is-active',unit])
+            if choice=='1':subprocess.run(['ip','-br','link','show','dev',INTERFACE])
+            else:subprocess.run(['ss','-lun','sport = :53918'])
+    with setup.open_install_lock() as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        setup.run('systemctl','is-active','--quiet','relay-cascade-exit')
+        install_sampler(setup,source)
+        setup.run('systemctl','daemon-reload')
+        setup.run('systemctl','enable','relay-exit-monitor')
+        setup.run('systemctl','restart','relay-exit-monitor')
+        setup.run('systemctl','is-active','--quiet','relay-exit-monitor')
+        print('Мониторинг обновлён. Туннель и ключи сохранены.')
+
+
 def install_exit(setup, source):
     """No panel, DNS, user databases, SSH credentials or root password on the exit."""
     import platform
@@ -169,8 +231,9 @@ UMask=0077
 [Install]
 WantedBy=multi-user.target
 ''')
+        install_sampler(setup, source)
         setup.run('systemctl', 'daemon-reload')
-        setup.run('systemctl', 'enable', '--now', 'relay-cascade-exit')
+        setup.run('systemctl', 'enable', '--now', 'relay-cascade-exit','relay-exit-monitor')
         print('\nОткрой входящий UDP ' + str(port) + ' в firewall хостера.')
         print('Вставь этот ответ в панель RU:')
         print(json.dumps({'schema': 1, 'exit_public_key': public}))

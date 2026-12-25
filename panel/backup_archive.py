@@ -186,6 +186,10 @@ def inspect_tar(path,destination):
             addresses=set();publics=set()
             for u in peers:
                 if 'routing' in u.keys():policy(u['routing'])
+                for field in ('limit_down','limit_up'):
+                    if field in u.keys():
+                        from awg_speed import validate
+                        validate(u[field])
                 if not re.fullmatch(r'u_[0-9a-f]{12}',u['id']) or not all(valid_key(u[k]) for k in ('private','public','psk')) or type(u['address']) is not int or not 2<=u['address']<=254 or u['address'] in addresses or u['public'] in publics:raise ValueError('Некорректный профиль AmneziaWG')
                 addresses.add(u['address']);publics.add(u['public'])
             if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='routing_pending'").fetchone():

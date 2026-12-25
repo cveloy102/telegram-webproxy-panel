@@ -242,6 +242,7 @@ def exit_firewall():
  chain input_guard {{
   type filter hook input priority -5; policy accept;
   iifname "{INTERFACE}" ct state {{ established, related }} accept
+  iifname "{INTERFACE}" ip saddr {ENTRY} ip daddr {EXIT} udp dport 53918 accept
   iifname "{INTERFACE}" ip saddr {ENTRY} ip daddr {EXIT} icmp type echo-request accept
   iifname "{INTERFACE}" drop
  }}

@@ -131,6 +131,32 @@ WantedBy=timers.target
         result[name]=result[name].replace('[Unit]\n','[Unit]\nConditionPathExists=!/var/lib/relay-migration/blocked\n',1)
         if name.endswith('.service'):
             result[name]=result[name].replace('[Service]\n',f'[Service]\nExecCondition=+/usr/bin/python3 {CURRENT}/panel/migration_state.py --can-start\n',1)
+    result['relay-monitor.service']='''[Unit]
+Description=Relay server resource sampler
+After=network.target
+[Service]
+DynamicUser=yes
+Group=relayadmin
+RuntimeDirectory=relay-monitor
+RuntimeDirectoryMode=0750
+UMask=0027
+ExecStart=/usr/bin/python3 /opt/relay-panel/current/panel/host_metrics.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=10.78.254.2/32
+CapabilityBoundingSet=CAP_NET_RAW
+AmbientCapabilities=CAP_NET_RAW
+[Install]
+WantedBy=multi-user.target
+'''
     return result
 
 FIREWALL='''table inet tproxy_backend {

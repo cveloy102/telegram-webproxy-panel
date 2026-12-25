@@ -22,6 +22,7 @@ import unicodedata
 
 from migration_state import mutation
 import awg_routing as routing
+import awg_speed
 
 INTERFACE = 'awg-relay'
 BINARY = '/usr/local/bin/awg'
@@ -81,6 +82,8 @@ def validate_settings(s):
 
 class Controller:
     def __init__(self, data='/var/lib/relay-awg', initial=None, test=False):
+        self.speed = awg_speed.SpeedLimits(INTERFACE)
+        self.speed_error = False
         self.data=Path(data);self.test=test;self.lock=threading.RLock();self.updated=0;self.online={}
         self.routing_runtime=routing.Runtime();self.routing_error='';self.geo_lock=threading.Lock()
         self.data.mkdir(parents=True,exist_ok=True);self.path=self.data/'awg.sqlite3'
@@ -95,6 +98,10 @@ class Controller:
             CREATE TABLE IF NOT EXISTS days(id TEXT,day TEXT,up INTEGER,down INTEGER,PRIMARY KEY(id,day));
             CREATE TABLE IF NOT EXISTS routing_pending(address INTEGER PRIMARY KEY);
             ''')
+            columns = {r['name'] for r in c.execute('PRAGMA table_info(users)')}
+            for column in ('limit_down','limit_up'):
+                if column not in columns:
+                    c.execute(f'ALTER TABLE users ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0')
             # Legacy rows retain the exact previous all-through-cascade behavior.
             if 'routing' not in {r['name'] for r in c.execute('PRAGMA table_info(users)')}:
                 c.execute("ALTER TABLE users ADD COLUMN routing TEXT NOT NULL DEFAULT 'cascade'")
@@ -140,6 +147,15 @@ class Controller:
                                        'AllowedIPs = 10.77.0.'+str(u['address'])+'/32, fd77:77::'+format(u['address'],'x')+'/128']
         return '\n'.join(lines)+'\n'
 
+    def sync_speed(self,c):
+        if self.test:return
+        try:
+            self.speed.sync(c)
+            self.speed_error = False
+        except (OSError,ValueError,subprocess.SubprocessError):
+            if not self.speed_error:LOG.error('AWG bandwidth sync failed')
+            self.speed_error = True
+
     def apply(self,c):
         if self.test:return
         self.apply_routing(c)
@@ -150,6 +166,7 @@ class Controller:
                 path.chmod(0o600);f.write(self.render(c));f.flush()
                 subprocess.run([BINARY,'syncconf',INTERFACE,str(path)],check=True,capture_output=True,timeout=10)
             finally:path.unlink(missing_ok=True)
+        self.sync_speed(c)
 
     @staticmethod
     def cascade_configured():
@@ -290,7 +307,7 @@ class Controller:
             for u in c.execute('SELECT * FROM users ORDER BY created,id'):
                 history=[dict(r) for r in c.execute('SELECT day,up,down FROM days WHERE id=? ORDER BY day',(u['id'],))]
                 allowed=self.allowed(u,s)
-                users.append({**{k:u[k] for k in ('id','name','grp','enabled','created','expires','quota','enforce','last','up','down')},
+                users.append({**{k:u[k] for k in ('id','name','grp','enabled','created','expires','quota','enforce','last','up','down','limit_down','limit_up')},
                               'allowed':allowed,'reason':self.reason(u),
                               'online':bool(allowed and fresh and self.online.get(u['id']) and u['address'] not in pending
                                             and (u['routing']!='ru_split' or route_state['ready']
@@ -300,7 +317,7 @@ class Controller:
                               'today':sum(r['up']+r['down'] for r in history if r['day']==day),
                               'month':sum(r['up']+r['down'] for r in history if r['day'].startswith(month)),
                               'history':history})
-            return {'users':users,'host':s['host'],'port':s['port'],'paused':s['paused'],'updated':self.updated,'telemetry_ok':fresh,'version':'3.1',
+            return {'users':users,'speed_error':self.speed_error,'host':s['host'],'port':s['port'],'paused':s['paused'],'updated':self.updated,'telemetry_ok':fresh,'version':'3.1',
                     'routing':route_state}
 
     def config(self,u,s):
@@ -347,6 +364,19 @@ class Controller:
             if op=='key':
                 if not u:raise ValueError('Ключ не найден')
                 return {'conf':self.config(u,s),'filename':profile_filename(u['name'],u['id']),'name':u['name'],'enabled':self.allowed(u,s)}
+            if op=='speed':
+                if not u:raise ValueError('Ключ не найден')
+                down,up = awg_speed.validate(p.get('down')),awg_speed.validate(p.get('up'))
+                c.execute('UPDATE users SET limit_down=?,limit_up=? WHERE id=?',(down,up,u['id']))
+                self.sync_speed(c)
+                if self.speed_error:
+                    c.rollback()
+                    self.sync_speed(c)
+                    raise ValueError('Не удалось применить ограничение скорости.')
+                c.commit()
+                from backup_notify import changed
+                changed('awg')
+                return {'ok':True}
             if op=='rename':
                 if not u:raise ValueError('Профиль не найден')
                 name=p.get('name')

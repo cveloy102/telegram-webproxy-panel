@@ -52,10 +52,10 @@ $('#global').textContent=state.paused?'▶ Включить всё':'Ⅱ При�
 $('#empty').hidden=state.users.length!==0;$('#online').textContent=state.telemetry_ok?state.users.filter(x=>x.online).length:'—';
 $('#traffic').textContent=bytes(state.users.reduce((n,x)=>n+x.today,0));$('#warnings').textContent=state.users.filter(x=>x.reason).length;
 $('#updated').textContent=state.telemetry_ok?'Обновлено '+date(state.updated):'Нет свежих данных';
-$('#alerts').innerHTML=state.telemetry_ok?'':'<div class="fc-alert">Нет свежих данных AmneziaWG. Онлайн временно неизвестен; показаны последние сохранённые счётчики.</div>';
-$('#users').innerHTML=state.users.map(x=>`<button class="fc-user" data-user="${x.id}" aria-pressed="${selected===x.id}"><span class="fc-user-top"><span class="awg-user-title"><span class="fc-user-name">${esc(x.name)}</span>${routeBadge(x)}</span><span class="fc-status ${x.online&&state.telemetry_ok?'':'off'}">${esc(status(x))}</span></span><span class="fc-user-sub"><span>${esc(x.grp)} · ${esc(x.address)}</span><span>↓↑ ${bytes(x.up+x.down)}</span></span><span class="fc-user-sub">Последний обмен ключами: ${date(x.last)}</span></button>`).join('');
+$('#alerts').innerHTML=state.speed_error?'<div class="fc-alert">Применение лимитов скорости не подтверждено. Повторяем попытку.</div>':state.telemetry_ok?'':'<div class="fc-alert">Нет свежих данных AmneziaWG. Онлайн временно неизвестен; показаны последние сохранённые счётчики.</div>';
+$('#users').innerHTML=state.users.map(x=>`<button class="fc-user" data-user="${x.id}" aria-pressed="${selected===x.id}"><span class="fc-user-top"><span class="awg-user-title"><span class="fc-user-name">${esc(x.name)}</span>${routeBadge(x)}</span><span class="fc-status ${x.online&&state.telemetry_ok?'':'off'}">${esc(status(x))}</span></span><span class="fc-user-sub"><span>${esc(x.grp)} · ${esc(x.address)}</span><span>↓↑ ${bytes(x.up+x.down)}</span></span><span class="fc-user-sub">Последний обмен ключами: ${date(x.last)}</span><span class="rm-speed" data-rm-user="${x.id}"></span>${x.limit_down||x.limit_up?'<span class="fc-user-sub">Лимит ↓ '+(x.limit_down||'∞')+' / ↑ '+(x.limit_up||'∞')+' Мбит/с</span>':''}</button>`).join('');
 if(!u){$('#detail').innerHTML='<h3>Выдай первый ключ</h3>';return;}
-$('#detail').innerHTML=`<div class="fc-label">AMNEZIAWG 3.1 / USER</div><h3 class="awg-user-title">${esc(u.name)} ${routeBadge(u)}</h3><p class="fc-status ${u.online&&state.telemetry_ok?'':'off'}">${esc(status(u))}</p><dl><dt>Группа</dt><dd>${esc(u.grp)}</dd><dt>Сервер</dt><dd>${esc(state.host)}:${state.port} / UDP</dd><dt>Адрес в VPN</dt><dd>${esc(u.address)}</dd><dt>Маршрутизация</dt><dd>${esc(routeLabel(u.routing))}${u.routing_pending?' · применяется, соединения временно закрыты':''}</dd><dt>Сегодня</dt><dd>${bytes(u.today)}</dd><dt>За текущий месяц</dt><dd>${bytes(u.month)}</dd><dt>Всего</dt><dd>${bytes(u.up+u.down)}</dd><dt>Получено ↓ / отправлено ↑</dt><dd>${bytes(u.down)} / ${bytes(u.up)}</dd><dt>Последний обмен ключами</dt><dd>${date(u.last)}</dd><dt>Создан</dt><dd>${date(u.created)}</dd><dt>Действует до</dt><dd>${u.expires?date(u.expires):'Без срока'}</dd><dt>Лимит за весь срок ключа</dt><dd>${u.quota?bytes(u.quota):'Без лимита'}</dd><dt>При превышении</dt><dd>${u.enforce?'Отключать':'Предупреждать'}</dd></dl>${u.reason?'<p class="fc-risk">'+esc(u.reason)+'</p>':''}<div class="fc-actions">${[['key','Конфиг / QR'],['rename','Переименовать'],['toggle',u.enabled?'Приостановить':'Включить'],...(hasCascade()?[['routing','Маршрутизация'],['route_check','Проверить IP']]:[]),['limits','Срок / лимит'],['rotate','Заменить ключ'],['delete','Удалить профиль']].map(([op,label])=>`<button class="fc-button ${op==='delete'?'fc-risk':''}" data-op="${op}" data-id="${u.id}" ${busy?'disabled':''}>${label}</button>`).join('')}</div>${graph(u.history)}<p class="fc-muted">Онлайн — обмен ключами за последние 3 минуты. После отключения статус меняется с задержкой. Один профиль не показывает точное число устройств.</p>`;
+$('#detail').innerHTML=`<div class="fc-label">AMNEZIAWG 3.1 / USER</div><h3 class="awg-user-title">${esc(u.name)} ${routeBadge(u)}</h3><p class="fc-status ${u.online&&state.telemetry_ok?'':'off'}">${esc(status(u))}</p><div class="rm-rate" data-rm-detail="${u.id}" data-down="${u.limit_down||0}" data-up="${u.limit_up||0}"></div><dl><dt>Группа</dt><dd>${esc(u.grp)}</dd><dt>Сервер</dt><dd>${esc(state.host)}:${state.port} / UDP</dd><dt>Адрес в VPN</dt><dd>${esc(u.address)}</dd><dt>Маршрутизация</dt><dd>${esc(routeLabel(u.routing))}${u.routing_pending?' · применяется, соединения временно закрыты':''}</dd><dt>Сегодня</dt><dd>${bytes(u.today)}</dd><dt>За текущий месяц</dt><dd>${bytes(u.month)}</dd><dt>Всего</dt><dd>${bytes(u.up+u.down)}</dd><dt>Получено ↓ / отправлено ↑</dt><dd>${bytes(u.down)} / ${bytes(u.up)}</dd><dt>Последний обмен ключами</dt><dd>${date(u.last)}</dd><dt>Создан</dt><dd>${date(u.created)}</dd><dt>Действует до</dt><dd>${u.expires?date(u.expires):'Без срока'}</dd><dt>Лимит за весь срок ключа</dt><dd>${u.quota?bytes(u.quota):'Без лимита'}</dd><dt>При превышении</dt><dd>${u.enforce?'Отключать':'Предупреждать'}</dd></dl>${u.reason?'<p class="fc-risk">'+esc(u.reason)+'</p>':''}<div class="fc-actions">${[['key','Конфиг / QR'],['rename','Переименовать'],['toggle',u.enabled?'Приостановить':'Включить'],...(hasCascade()?[['routing','Маршрутизация'],['route_check','Проверить IP']]:[]),['speed','Ограничение скорости'],['limits','Срок / лимит'],['rotate','Заменить ключ'],['delete','Удалить профиль']].map(([op,label])=>`<button class="fc-button ${op==='delete'?'fc-risk':''}" data-op="${op}" data-id="${u.id}" ${busy?'disabled':''}>${label}</button>`).join('')}</div>${graph(u.history)}<p class="fc-muted">Онлайн — обмен ключами за последние 3 минуты. После отключения статус меняется с задержкой. Один профиль не показывает точное число устройств.</p>`;
 }
 async function showKey(u,format='awg'){
 try{
@@ -109,6 +109,33 @@ $('#route-check').onsubmit=async e=>{e.preventDefault();const out=$('#route-resu
 if(op==='toggle')return action({op,id:u.id,enabled:!u.enabled});
 if(op==='rotate'){if(confirm('Заменить ключ '+u.name+'? Прежний конфиг перестанет работать.'))return action({op,id:u.id});return;}
 if(op==='delete'){const name=prompt('Для удаления введи точное имя: '+u.name);if(name!==null)return action({op,id:u.id,confirm_name:name});return;}
+if(op==='speed'){
+ const down=u.limit_down||0,up=u.limit_up||0;
+ modal(`<h3>Ограничение скорости</h3><div class="fc-muted">${esc(u.name)} · ${esc(u.address)}</div>
+ <form id="rm-speed-form">
+ <label><input type="checkbox" name="limited" ${down||up?'checked':''}> Ограничить скорость</label>
+ <div id="rm-fields">
+ <div class="fc-muted">Быстрый выбор · Мбит/с</div>
+ <div class="rm-presets">${[5,10,20,50,100].map(n=>`<button type="button" class="fc-button" data-rate="${n}">${n}</button>`).join('')}</div>
+ <label>↓ Скачивание, Мбит/с<input name="down" type="number" min="0" max="10000" required value="${down||(!up?20:0)}"></label>
+ <label><input type="checkbox" name="same" ${down===up?'checked':''}> Одинаково в обе стороны</label>
+ <label>↑ Отдача, Мбит/с<input name="up" type="number" min="0" max="10000" required value="${up||(!down?20:0)}"></label>
+ <div class="fc-muted">0 — без ограничения. Лимит общий для всех устройств ключа.</div></div>
+ <div id="rm-summary"></div><button class="fc-button fc-primary">Сохранить</button></form>`);
+ const form=$('#rm-speed-form'),f=form.elements;
+ function sync(){
+  $('#rm-fields').hidden=!f.limited.checked;
+  f.down.disabled=!f.limited.checked;
+  f.up.disabled=!f.limited.checked||f.same.checked;
+  if(f.same.checked)f.up.value=f.down.value;
+  $('#rm-summary').textContent=f.limited.checked&&(+f.down.value||+f.up.value)?
+    '↓ '+(+f.down.value||'∞')+' / ↑ '+(+f.up.value||'∞')+' Мбит/с':'Без ограничений';
+ }
+ form.oninput=sync;
+ form.querySelectorAll('[data-rate]').forEach(btn=>btn.onclick=()=>{f.down.value=f.up.value=btn.dataset.rate;sync()});
+ form.onsubmit=e=>{e.preventDefault();action({op,id:u.id,down:f.limited.checked?+f.down.value:0,up:f.limited.checked?+f.up.value:0})};
+ sync();return;
+}
 if(op==='limits'){const date=u.expires?new Date((u.expires+6*3600)*1000).toISOString().slice(0,10):'';modal(`<h2>Лимиты: ${esc(u.name)}</h2><form id="limits"><label>Трафик, ГБ (0 — без лимита)<input name="quota" type="number" min="0" max="100000" step="any" value="${u.quota/1024**3}" required></label><label>Последний день доступа (UTC+6)<input name="expires" type="date" value="${date}"></label><label><input name="enforce" type="checkbox" ${u.enforce?'checked':''}>Отключать по лимиту или сроку</label><button class="fc-button fc-primary">Сохранить</button></form>`);$('#limits').onsubmit=e=>{e.preventDefault();const f=e.target;action({op,id:u.id,quota_gb:Number(f.elements.quota.value),expires:f.elements.expires.value,enforce:f.elements.enforce.checked});};return;}
 if(op==='key')await showKey(u);
 };

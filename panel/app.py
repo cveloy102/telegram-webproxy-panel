@@ -17,6 +17,7 @@ import time
 from urllib.parse import quote
 
 import qrcode
+from telemetry import Monitor
 from flask import Flask, abort, jsonify, redirect, render_template, request, session, g
 from migration_state import mutation, blocked, state as migration_state
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -25,6 +26,7 @@ DATA = pathlib.Path(os.getenv('RELAY_DATA', '/var/lib/relay-panel'))
 CONFIG = json.loads((DATA / 'auth.json').read_text())
 DB = DATA / 'panel.sqlite3'
 USAGE = pathlib.Path(os.getenv('RELAY_USAGE', '/var/lib/tproxy-accounting/usage.json'))
+monitoring = Monitor(DATA)
 HOST = CONFIG['host']
 PREFIX = '/control'
 app = Flask(__name__)
@@ -216,6 +218,14 @@ def monitor_once():
     state=helper({'op':'status'}); account=usage(); now=int(time.time())
     if now-account['updated']>20:
         return
+    totals = {u['id']:[0,0] for u in state['users']}
+    for row in account['rows'].values():
+        pair = totals.get(row['profile'])
+        if pair is not None:
+            pair[0] += row['down']
+            pair[1] += row['up']
+    try:monitoring.rates['tg'].ingest(account['updated'],totals)
+    except OSError:app.logger.warning('Telegram speed cache unavailable')
     hour=dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H')
     with db() as conn:
         cfg=conn.execute('SELECT * FROM settings WHERE id=1').fetchone()
@@ -355,6 +365,10 @@ def logout():
     session.clear()
     return redirect(PREFIX+'/')
 
+@app.get(PREFIX+'/api/monitor')
+def api_monitor():
+    return jsonify(monitoring.snapshot(request.args.get('protocol')))
+
 @app.get(PREFIX+'/api/state')
 def api_state():
     try:
@@ -411,10 +425,11 @@ def api_ack():
 
 @app.get(PREFIX+'/static/<path:name>')
 def assets(name):
-    if name not in ('panel.css','panel.js','hysteria.css','hysteria.js','amnezia.js','backups.js','backups.css','migration.js','cascade.js','cascade.css','svalka.js','svalka.css','buferturn.js','buferturn.css','qwdtt.js','favicon.svg','favicon.ico','apple-touch-icon.png'):
+    if name not in ('panel.css','panel.js','monitor.js','monitor.css','hysteria.css','hysteria.js','amnezia.js','backups.js','backups.css','migration.js','cascade.js','cascade.css','svalka.js','svalka.css','buferturn.js','buferturn.css','qwdtt.js','favicon.svg','favicon.ico','apple-touch-icon.png'):
         abort(404)
     return app.send_static_file(name)
 
 
 if not os.getenv('RELAY_TEST'):
+    monitoring.start()
     threading.Thread(target=monitor_loop,daemon=True).start()

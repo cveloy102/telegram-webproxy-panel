@@ -24,6 +24,20 @@ def fake_public(private):return base64.b64encode(hashlib.sha256(private.encode()
 
 
 class AmneziaTests(unittest.TestCase):
+    def test_profile_speed(self):
+        self.assertEqual(self.user()['limit_up'],0)
+        before=self.c.call({'op':'key','id':self.uid})['conf']
+        for bad in (True,-1,None,0.5,'100',10001):
+            with self.assertRaises(ValueError):
+                self.c.call(dict(op='speed',id=self.uid,down=bad,up=0))
+        self.c.call(dict(op='speed',id=self.uid,down=20,up=10))
+        self.c=Controller(self.root/'awg',test=True)
+        self.assertEqual(self.c.public()['users'][0]['limit_down'],20)
+        self.assertEqual(self.user()['limit_up'],10)
+        self.assertEqual(before,self.c.call({'op':'key','id':self.uid})['conf'])
+        self.c.call(dict(op='speed',id=self.uid,down=0,up=0))
+        self.assertEqual(self.user()['limit_down'],0)
+
     def test_rename_preserves_peer_and_history_without_applying_network(self):
         before=self.user();conf=self.c.call({'op':'key','id':self.uid})['conf']
         with patch.object(self.c,'apply') as apply,patch.object(self.c,'collect') as collect:
