@@ -25,7 +25,7 @@ import urllib.request
 from units import units, caddyfile, FIREWALL
 from panel.backend import active_users, health_url
 
-VERSION='0.6.0'
+VERSION='0.7.0'
 BRAND='AutoTURN relay'
 RELAY_COMMIT='c8adb8b7c6b7fc46c12ae3acb68be9070c26a8e8'
 RELAY_SHA256='a78b48f536180143dd7005785ca397310c36ee0b132e19949a45d64f586ab549'
