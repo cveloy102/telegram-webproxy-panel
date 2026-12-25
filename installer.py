@@ -454,7 +454,7 @@ def preflight(existing,clean=True):
 def packages(extra=()):
     env={**os.environ,'DEBIAN_FRONTEND':'noninteractive'}
     run('apt-get','update',env=env)
-    run('apt-get','-o','Dpkg::Options::=--force-confold','install','-y','--no-install-recommends','ca-certificates','curl','build-essential','golang-go','libssl-dev','zlib1g-dev','nftables','kmod','iproute2','wireguard-tools','conntrack','patch','caddy','python3-flask','python3-qrcode','python3-pil','gunicorn','python3-yaml','age','rclone',*extra,env=env)
+    run('apt-get','-o','Dpkg::Options::=--force-confold','install','-y','--no-install-recommends','ca-certificates','curl','build-essential','golang-go','libssl-dev','zlib1g-dev','nftables','kmod','iproute2','iputils-ping','wireguard-tools','conntrack','patch','caddy','python3-flask','python3-qrcode','python3-pil','gunicorn','python3-yaml','age','rclone',*extra,env=env)
 
 def users():
     import pwd
@@ -587,7 +587,8 @@ def restart_cascade(attempts=4,pause=3):
 
 def activate(standby=False):
     run('systemctl','daemon-reload')
-    run('systemctl','enable','relay-cascade')
+    run('systemctl','enable','relay-cascade','relay-monitor')
+    run('systemctl','restart','relay-monitor')
     restart_cascade()
     run('systemctl','enable','--now','tproxy-firewall')
     run('systemctl','enable','mtproxy','tproxy-server','relay-helper','relay-panel','relay-refresh.timer')
@@ -754,6 +755,10 @@ def main():
     args=parser.parse_args()
     if not human_date(args.revision_date):args.revision_date=''
     os.umask(0o077)
+    if P('/etc/relay-cascade/exit.json').exists() and not STATE.exists() and not (args.prepare_cascade or args.add_buferturn or args.recover):
+        from cascade_install import exit_menu
+        exit_menu(sys.modules[__name__],args.source.resolve(),args.update)
+        return
     if args.prepare_cascade:
         from cascade_install import prepare_entry
         prepare_entry(sys.modules[__name__]);return

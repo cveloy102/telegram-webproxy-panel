@@ -9,6 +9,16 @@ concurrency:
   group: checks-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 jobs:
+  exit-monitor:
+    name: Existing exit / monitoring upgrade
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y nftables iproute2
+      - run: sudo --preserve-env=GITHUB_ACTIONS /usr/bin/python3 tests/smoke_monitor_exit.py
+      - if: failure()
+        run: sudo journalctl -u relay-exit-monitor --no-pager -n 40
   fresh:
     name: Fresh install (${{ matrix.protocols }})
     runs-on: ubuntu-24.04
@@ -42,6 +52,7 @@ jobs:
           shellcheck install.sh
           python3 -m compileall -q installer.py cascade_install.py manage.py restore.py recovery_wizard.py units.py amnezia_install.py hysteria_install.py qwdtt_install.py backup_install.py svalka_install.py buferturn_install.py caddy_sites.py panel tests
           python3 -m unittest discover -s tests -v
+          node --check panel/static/monitor.js
           node --check panel/static/panel.js
           node --check panel/static/hysteria.js
           node --check panel/static/amnezia.js
