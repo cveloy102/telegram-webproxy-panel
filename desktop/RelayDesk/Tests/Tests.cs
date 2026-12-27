@@ -422,9 +422,57 @@ public class Tests
             Assert.True(window.CanResize);Assert.Equal(WindowState.Normal,window.WindowState);
             window.Show();window.UpdateLayout();
             try{
-                var scroll=Assert.IsType<ScrollViewer>(window.Content);
+                var scroll=window.GetVisualDescendants().OfType<ScrollViewer>()
+                    .Single(c=>c.HorizontalScrollBarVisibility==Avalonia.Controls.Primitives.ScrollBarVisibility.Auto);
                 Assert.True(scroll.Extent.Width>scroll.Viewport.Width);
                 Assert.Contains(window.GetVisualDescendants().OfType<Button>(),b=>AutomationProperties.GetName(b)=="Проверить подключение");
+            }finally{window.Close();}
+        },default);
+    }
+    [Fact]public async Task MacUnifiedTitlebarFollowsThemeAndDecorationInsets()
+    {
+        using var session=HeadlessUnitTestSession.StartNew(typeof(Tests));
+        await session.Dispatch(()=>{
+            var prefs=new Settings();
+            var window=new MainWindow(prefs,()=>{});
+            window.Show();window.UpdateLayout();
+            try{
+                if(!OperatingSystem.IsMacOS()){
+                    Assert.False(window.ExtendClientAreaToDecorationsHint);
+                    Assert.DoesNotContain(window.GetVisualDescendants().OfType<Border>(),c=>c.Name=="RelayMacTitleBar");
+                    return;
+                }
+                Assert.True(window.ExtendClientAreaToDecorationsHint);
+                Assert.Equal(Avalonia.Platform.ExtendClientAreaChromeHints.SystemChrome,window.ExtendClientAreaChromeHints);
+                Assert.Equal(SystemDecorations.Full,window.SystemDecorations);
+                Assert.True(window.CanResize);Assert.True(window.CanMaximize);Assert.True(window.CanMinimize);
+                // Emulate the native decoration metric in headless (no AppKit).
+                var inset=typeof(Window).GetProperty(nameof(Window.WindowDecorationMargin))!;
+                Border Chrome()=>window.GetVisualDescendants().OfType<Border>().Single(c=>c.Name=="RelayMacTitleBar");
+                inset.SetValue(window,new Thickness());window.UpdateLayout();
+                Assert.Equal(28,Chrome().Bounds.Height);
+                inset.SetValue(window,new Thickness(0,34,0,0));window.UpdateLayout();
+                void Check(Avalonia.Media.Color expectedFg,Avalonia.Media.Color expectedBg)
+                {
+                    var chrome=Chrome();
+                    Assert.False(chrome.IsHitTestVisible);Assert.True(chrome.ClipToBounds);
+                    Assert.Equal(34,chrome.Bounds.Height);
+                    var title=Assert.IsType<TextBlock>(chrome.Child);Assert.Equal(window.Title,title.Text);
+                    Assert.Equal(expectedFg,Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(title.Foreground).Color);
+                    Assert.Equal(expectedBg,Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(window.Background).Color);
+                    var button=window.GetVisualDescendants().OfType<Button>().Single(c=>AutomationProperties.GetName(c)=="Установка");
+                    Assert.True(button.TranslatePoint(default,window)!.Value.Y>=34);
+                }
+                Check(Avalonia.Media.Color.Parse("#e8e4d9"),Avalonia.Media.Color.Parse("#101010"));
+                window.GetVisualDescendants().OfType<Button>().Single(c=>AutomationProperties.GetName(c)=="Сменить тему")
+                    .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                window.UpdateLayout();
+                Check(Avalonia.Media.Color.Parse("#191918"),Avalonia.Media.Color.Parse("#f5f2eb"));
+                window.WindowState=WindowState.FullScreen;
+                inset.SetValue(window,new Thickness());window.UpdateLayout();
+                Assert.Equal(0,Chrome().Bounds.Height);
+                window.WindowState=WindowState.Normal;window.UpdateLayout();
+                Assert.Equal(28,Chrome().Bounds.Height);
             }finally{window.Close();}
         },default);
     }

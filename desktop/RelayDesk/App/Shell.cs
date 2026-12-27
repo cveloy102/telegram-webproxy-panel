@@ -29,6 +29,7 @@ internal partial class Shell : Window
     protected IBrush OnRed=>prefs.Light?Brushes.White:Bg;
     protected string error="";
     protected bool busy;
+    Border? macTitlebar;
     protected const string BrandName="AutoTurn Relay";
     protected Shell(Settings? settings=null)
     {
@@ -38,11 +39,25 @@ internal partial class Shell : Window
         FontFamily=Sans; FontWeight=FontWeight.Medium;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         Width=1060; Height=682; MinWidth=826; MinHeight=545;
+        if(OperatingSystem.IsMacOS() && this is MainWindow){
+            // Preserve AppKit chrome and traffic lights. Only its background
+            // becomes the same extended client surface as the app header.
+            ExtendClientAreaChromeHints=ExtendClientAreaChromeHints.SystemChrome;
+            ExtendClientAreaToDecorationsHint=true;
+        }
         if(prefs.ReadError)error="Не удалось прочитать настройки. Проверьте "+Settings.Folder;
         Opened+=(_,_)=>{
             if(Screens.ScreenFromWindow(this) is { } screen)ClampOpenedHeight(screen.WorkingArea,RenderScaling);
         };
     }
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if(macTitlebar!=null && (change.Property==WindowDecorationMarginProperty || change.Property==WindowStateProperty))
+            macTitlebar.Height=MacTitlebarHeight(WindowDecorationMargin,WindowState);
+    }
+    internal static double MacTitlebarHeight(Thickness decoration,WindowState state)
+        =>state==WindowState.FullScreen?0:decoration.Top>0?decoration.Top:28;
     internal void ClampOpenedHeight(PixelRect workArea,double renderScaling)
     {
         // MainWindow already fits the native macOS working area before Show.
@@ -170,11 +185,30 @@ internal partial class Shell : Window
         for(int i=0;i<rows.Length;i++){Grid.SetRow(rows[i],i);grid.Children.Add(rows[i]);}
         // On very small Macs the window itself must fit; retain the normal minimum
         // content width with a horizontal scrollbar instead of hiding controls.
+        Control view=grid;
         if(OperatingSystem.IsMacOS() && this is MainWindow && MinWidth<826){
             grid.MinWidth=826;
-            Content=new ScrollViewer{Content=grid,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,
+            view=new ScrollViewer{Content=grid,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility=ScrollBarVisibility.Disabled,HorizontalContentAlignment=HorizontalAlignment.Stretch};
-        }else Content=grid;
+        }
+        Content=OperatingSystem.IsMacOS() && this is MainWindow?MacUnifiedHeader(view):view;
+    }
+    Control MacUnifiedHeader(Control view)
+    {
+        // Keep content below the live native titlebar inset (zero in fullscreen).
+        // Avalonia hides the system title with extended chrome, so retain the
+        // actual Window.Title as a noninteractive centered label. A blank hit
+        // region lets native chrome handle dragging and double-click.
+        var title=Txt(Title??BrandName,13,Fg);
+        title.HorizontalAlignment=HorizontalAlignment.Center;
+        title.TextTrimming=TextTrimming.CharacterEllipsis;
+        title.TextWrapping=TextWrapping.NoWrap;
+        title.Margin=new(92,0);
+        macTitlebar=new Border{Name="RelayMacTitleBar",Child=title,IsHitTestVisible=false,ClipToBounds=true,
+            Height=MacTitlebarHeight(WindowDecorationMargin,WindowState)};
+        var root=new Grid{RowDefinitions=new("Auto,*")};
+        Grid.SetRow(view,1);root.Children.Add(macTitlebar);root.Children.Add(view);
+        return root;
     }
     protected virtual void Draw(){}
     // Problem may contain free-form text returned by the SSH bridge. Only fixed,
