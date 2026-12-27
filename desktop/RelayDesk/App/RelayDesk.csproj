@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <Version>0.1.2</Version>
+    <Product>AutoTurn Relay</Product>
+    <AssemblyName>AutoTurnRelay</AssemblyName>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <DefineConstants Condition="'$(PublishSingleFile)'=='true'">$(DefineConstants);PUBLISHED_SETUP</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.24" />
+    <PackageReference Include="SSH.NET" Version="2026.0.1" />
+    <EmbeddedResource Include="Remote/*.py" />
+    <AvaloniaResource Include="Fonts/*.ttf;app.ico" />
+    <EmbeddedResource Include="Fonts/OFL.txt" />
+    <InternalsVisibleTo Include="Tests" />
+  </ItemGroup>
+</Project>
