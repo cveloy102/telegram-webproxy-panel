@@ -378,6 +378,35 @@ public class Tests
             return true;
         },default);
     }
+    [Theory]
+    [InlineData(2752,1032,1440,900)]
+    [InlineData(1440,820,1353,770)]
+    [InlineData(1024,640,962,590)]
+    [InlineData(800,500,752,450)]
+    [InlineData(0,0,1060,682)]
+    public void MacInitialSizeFitsWorkArea(double availableWidth,double availableHeight,double expectedWidth,double expectedHeight)
+    {
+        Assert.Equal(new Size(expectedWidth,expectedHeight),MainWindow.MacInitialSize(new(availableWidth,availableHeight)));
+    }
+    [Fact]public async Task MacSmallDisplayKeepsControlsAccessible()
+    {
+        if(!OperatingSystem.IsMacOS())return;
+        using var session=HeadlessUnitTestSession.StartNew(typeof(Tests));
+        await session.Dispatch(()=>{
+            var window=new MainWindow(new Settings(),()=>{});
+            window.SetMacInitialSize(new(800,500));
+            typeof(MainWindow).GetMethod("Draw",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null);
+            Assert.Equal(752,window.Width);Assert.Equal(450,window.Height);
+            Assert.True(window.MinWidth<=window.Width);Assert.True(window.MinHeight<=window.Height);
+            Assert.True(window.CanResize);Assert.Equal(WindowState.Normal,window.WindowState);
+            window.Show();window.UpdateLayout();
+            try{
+                var scroll=Assert.IsType<ScrollViewer>(window.Content);
+                Assert.True(scroll.Extent.Width>scroll.Viewport.Width);
+                Assert.Contains(window.GetVisualDescendants().OfType<Button>(),b=>AutomationProperties.GetName(b)=="Проверить подключение");
+            }finally{window.Close();}
+        },default);
+    }
     [Fact]public async Task DesktopScreens()
     {
         using var session=HeadlessUnitTestSession.StartNew(typeof(Tests));

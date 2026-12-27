@@ -163,7 +163,13 @@ internal partial class Shell : Window
             error==""?new Border():Pad(new ScrollViewer{MaxHeight=104,Content=Notice(error,true)},inset,8),
             Divider(),Pad(bar,inset,18)];
         for(int i=0;i<rows.Length;i++){Grid.SetRow(rows[i],i);grid.Children.Add(rows[i]);}
-        Content=grid;
+        // On very small Macs the window itself must fit; retain the normal minimum
+        // content width with a horizontal scrollbar instead of hiding controls.
+        if(OperatingSystem.IsMacOS() && this is MainWindow && MinWidth<826){
+            grid.MinWidth=826;
+            Content=new ScrollViewer{Content=grid,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility=ScrollBarVisibility.Disabled,HorizontalContentAlignment=HorizontalAlignment.Stretch};
+        }else Content=grid;
     }
     protected virtual void Draw(){}
     // Problem may contain free-form text returned by the SSH bridge. Only fixed,

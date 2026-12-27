@@ -45,6 +45,8 @@ internal sealed partial class MainWindow : Shell
     internal MainWindow(Settings? settings,Action? save,Func<Credentials,IConnectionNode>? connect=null,
         Func<CancellationToken,Task<Release>>? latest=null):base(settings)
     {
+        if(OperatingSystem.IsMacOS() && (Screens.ScreenFromPoint(Position)??Screens.Primary) is {} screen && screen.Scaling>0)
+            SetMacInitialSize(new(screen.WorkingArea.Width/screen.Scaling,screen.WorkingArea.Height/screen.Scaling));
         savePreferences=save??prefs.Save;
         latestRelease=latest??Release.Latest;
         nodes=connect==null?[new Node(users[0]),new Node(users[1])]:[connect(users[0]),connect(users[1])];
@@ -70,6 +72,21 @@ internal sealed partial class MainWindow : Shell
         };
         Closed+=(_,_)=>Disconnect();
         Draw();
+    }
+    // Work area is in pixels, but startup size is specified in logical points.
+    // Leave room for native title bar and keep resizing available.
+    internal static Size MacInitialSize(Size workArea)
+    {
+        if(!double.IsFinite(workArea.Width) || !double.IsFinite(workArea.Height) || workArea.Width<=0 || workArea.Height<=0)
+            return new(1060,682);
+        double Fit(double area,double preferred,double margin)=>Math.Min(preferred,Math.Max(1,Math.Floor(Math.Min(area*.94,area-margin))));
+        return new(Fit(workArea.Width,1440,32),Fit(workArea.Height,900,50));
+    }
+    internal void SetMacInitialSize(Size workArea)
+    {
+        var size=MacInitialSize(workArea);
+        MinWidth=Math.Min(826,size.Width);MinHeight=Math.Min(545,size.Height);
+        Width=size.Width;Height=size.Height;
     }
     void Disconnect(){verified=false;foreach(var n in nodes)n.Dispose();}
     void NewConnection(bool maintenance=false)
