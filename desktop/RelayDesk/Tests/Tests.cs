@@ -388,6 +388,27 @@ public class Tests
     {
         Assert.Equal(new Size(expectedWidth,expectedHeight),MainWindow.MacInitialSize(new(availableWidth,availableHeight)));
     }
+    [Fact]public async Task MacRetinaOpenedPreservesInitialSize()
+    {
+        if(!OperatingSystem.IsMacOS())return;
+        using var session=HeadlessUnitTestSession.StartNew(typeof(Tests));
+        await session.Dispatch(()=>{
+            var window=new MainWindow(new Settings(),()=>{});
+            window.SetMacInitialSize(new(2752,1032));
+            window.Show();window.UpdateLayout();
+            try{
+                Assert.Equal(1440,window.Width);Assert.Equal(900,window.Height);
+                // Opened uses this exact method. AppKit reports work area in points;
+                // multiplying its rendering resolution by 2 is not a second desktop conversion.
+                window.ClampOpenedHeight(new PixelRect(0,0,2752,1032),2);
+                // A 1246-point work area divided by 2 then minus 50 is the native
+                // smoke failure (573 points); a correct initial size stays at 900.
+                window.ClampOpenedHeight(new PixelRect(0,0,2752,1246),2);
+                Assert.Equal(1440,window.Width);Assert.Equal(900,window.Height);
+                Assert.True(window.CanResize);Assert.Equal(WindowState.Normal,window.WindowState);
+            }finally{window.Close();}
+        },default);
+    }
     [Fact]public async Task MacSmallDisplayKeepsControlsAccessible()
     {
         if(!OperatingSystem.IsMacOS())return;

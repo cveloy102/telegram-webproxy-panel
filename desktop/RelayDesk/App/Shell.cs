@@ -40,12 +40,17 @@ internal partial class Shell : Window
         Width=1060; Height=682; MinWidth=826; MinHeight=545;
         if(prefs.ReadError)error="Не удалось прочитать настройки. Проверьте "+Settings.Folder;
         Opened+=(_,_)=>{
-            if(Screens.ScreenFromWindow(this) is { } screen)
-            {
-                var h=screen.WorkingArea.Height/RenderScaling;
-                if(Height>h-50){Height=h-50;Position=new PixelPoint(Position.X,screen.WorkingArea.Y+8);}
-            }
+            if(Screens.ScreenFromWindow(this) is { } screen)ClampOpenedHeight(screen.WorkingArea,RenderScaling);
         };
+    }
+    internal void ClampOpenedHeight(PixelRect workArea,double renderScaling)
+    {
+        // MainWindow already fits the native macOS working area before Show.
+        // Avalonia.Native screen coordinates are logical points (Scaling=1);
+        // RenderScaling is the backing scale and must not shrink a Retina window again.
+        if(OperatingSystem.IsMacOS() && this is MainWindow)return;
+        var h=workArea.Height/renderScaling;
+        if(Height>h-50){Height=h-50;Position=new PixelPoint(Position.X,workArea.Y+8);}
     }
 
     protected static readonly Dictionary<string,string> Paths=new(){
