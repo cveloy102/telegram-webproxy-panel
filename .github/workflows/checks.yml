@@ -39,7 +39,8 @@ jobs:
         run: |
           sudo tail -n 100 /var/log/relay-panel-install.log || true
           sudo journalctl --no-pager -n 60 -u relay-panel -u amneziawg-server -u relay-awg -u relay-hy2 -u hysteria-server -u svalka-sync -u qwdtt-server -u relay-qwdtt || true
-  tests:
+  unit_cascade_tests:
+    name: Unit and isolated cascade checks
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -84,6 +85,27 @@ jobs:
         run: sudo /usr/bin/python3 tests/smoke_cascade_restart.py
       - name: Isolated real cascade routing and outage protection
         run: sudo /usr/bin/python3 tests/smoke_cascade.py
+      - name: Unit and cascade diagnostics on failure
+        if: failure()
+        run: |
+          sudo tail -n 100 /var/log/relay-panel-install.log || true
+          sudo journalctl --no-pager -n 60 -u relay-panel -u relay-helper -u tproxy-server -u mtproxy -u caddy -u amneziawg-server -u relay-awg || true
+  tests:
+    needs: unit_cascade_tests
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Require unit and cascade checks
+        if: ${{ needs.unit_cascade_tests.result != 'success' }}
+        run: exit 1
+      - uses: actions/checkout@v4
+      - name: Legacy upgrade and integration fixture dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-flask python3-qrcode python3-pil python3-yaml age rclone shellcheck wireguard-tools nftables iproute2 curl conntrack
+      - name: TCP 443 listener before legacy upgrade
+        run: sudo ss -H -ltnp 'sport = :443' || true
       - name: Upgrade pinned pre-AWG release and preserve its existing users
         run: sudo --preserve-env=GITHUB_ACTIONS /usr/bin/python3 tests/smoke_legacy_upgrade.py
       - name: Roll back a failed addition of both missing protocols
@@ -99,6 +121,8 @@ jobs:
       - name: Installer and VPN diagnostics on failure
         if: failure()
         run: |
+          sudo ss -H -ltnp 'sport = :443' || true
+          sudo systemctl status caddy --no-pager --full || true
           sudo tail -n 100 /var/log/relay-panel-install.log || true
           sudo journalctl --no-pager -n 60 -u relay-panel -u relay-helper -u tproxy-server -u mtproxy -u caddy -u amneziawg-server -u relay-awg || true
   amnezia:
