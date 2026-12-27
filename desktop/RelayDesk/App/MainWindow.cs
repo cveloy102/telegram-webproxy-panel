@@ -21,6 +21,7 @@ internal sealed partial class MainWindow : Shell
     readonly string[] states=["",""];
     readonly string[] problems=["",""];
     bool pair=true,adding,checking,servicing,verified;
+    bool closePromptOpen;
     string pendingAction="";
     bool PanelConnected=>verified && Host.Role=="panel" && Entry.Connected && (!pair || Exit!.Connected);
     int Count=>pair?2:1;
@@ -52,11 +53,18 @@ internal sealed partial class MainWindow : Shell
             for(int i=0;i<Count;i++)if(prefs.Addresses[i] is [var a,var p,var u]){users[i].Ip=a;users[i].Port=p;users[i].Login=u;}
         }
         Closing+=(_,e)=>{
-            if(busy && e.CloseReason==WindowCloseReason.WindowClosing){
-                e.Cancel=true;Safe(async()=>{
-                    if(await Dialog("Закрыть приложение?","Запущенный на сервере этап продолжится. Следующие этапы автоматически не начнутся.","Закрыть",true)){
-                        cancel?.Cancel();busy=false;Close();
-                    }
+            bool mac=OperatingSystem.IsMacOS();
+            if(busy && (e.CloseReason==WindowCloseReason.WindowClosing || (mac && e.CloseReason==WindowCloseReason.ApplicationShutdown))){
+                e.Cancel=true;
+                // Cmd+Q can be repeated while the first confirmation is still on screen.
+                if(mac && closePromptOpen)return;
+                closePromptOpen=mac;
+                Safe(async()=>{
+                    try{
+                        if(await Dialog("Закрыть приложение?","Запущенный на сервере этап продолжится. Следующие этапы автоматически не начнутся.","Закрыть",true)){
+                            cancel?.Cancel();busy=false;Close();
+                        }
+                    }finally{closePromptOpen=false;}
                 });
             }
         };
@@ -488,13 +496,13 @@ internal sealed partial class MainWindow : Shell
     void Preferences()
     {
         var rows=new List<Control>{
-            Row("Светлая тема","Для приложения и установщика",Toggle("Тема",prefs.Light,SwitchTheme)),
+            Row("Светлая тема",OperatingSystem.IsMacOS()?"Для приложения":"Для приложения и установщика",Toggle("Тема",prefs.Light,SwitchTheme)),
             Row("Запоминать адреса","IP, порт и имя пользователя после проверки",Toggle("Запоминать адреса",prefs.Remember,()=>{prefs.Remember=!prefs.Remember;savePreferences();Draw();})),
             Row("Сохранять журнал","Отключение очищает локальную историю",Toggle("Журнал",prefs.History,()=>Safe(async()=>{
                 if(!prefs.History || await Dialog("Отключить журнал?","Сохранённая история будет удалена с ПК.","Отключить",true)){
                     prefs.History=!prefs.History;savePreferences();Draw();}
             }))),
-            Row("AutoTurn Relay · 0.1.2","Для обновления приложения запустите новую версию Setup.",Btn("Шрифты и лицензия",()=>Safe(()=>Dialog("Inter · JetBrains Mono",Node.ReadResource("OFL.txt"))),small:true))};
+            Row("AutoTurn Relay · 0.1.2",OperatingSystem.IsMacOS()?"Для обновления замените приложение версией из нового DMG.":"Для обновления приложения запустите новую версию Setup.",Btn("Шрифты и лицензия",()=>Safe(()=>Dialog("Inter · JetBrains Mono",Node.ReadResource("OFL.txt"))),small:true))};
         foreach(var (address,pin) in prefs.Pins)rows.Add(Row(address,pin,Btn("Забыть",()=>Safe(async()=>{
             if(await Dialog("Забыть ключ "+address+"?","Сначала проверьте смену ключа через консоль хостера. Текущие соединения будут закрыты.","Забыть",true)){
                 prefs.Pins.Remove(address);savePreferences();NewConnection();}

@@ -5,7 +5,7 @@
     <Product>AutoTurn Relay</Product>
     <AssemblyName>AutoTurnRelay</AssemblyName>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <DefineConstants Condition="'$(PublishSingleFile)'=='true'">$(DefineConstants);PUBLISHED_SETUP</DefineConstants>
+    <DefineConstants Condition="'$(PublishSingleFile)'=='true' and $(RuntimeIdentifier.StartsWith('win-'))">$(DefineConstants);PUBLISHED_SETUP</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" Version="11.3.24" />

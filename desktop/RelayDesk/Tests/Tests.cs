@@ -86,6 +86,31 @@ public class Tests
     [InlineData("bad:80")]
     [InlineData("x.';echo")]
     public void InvalidDomains(string value)=>Assert.Throws<Problem>(()=>MainWindow.Domain(value));
+    [Fact]public void IsolatedSettingsRoundTrip()
+    {
+        var temp=Directory.CreateTempSubdirectory("AutoTurnRelay-test-");
+        try{
+            var folder=Path.Combine(temp.FullName,"profile");
+            var file=Path.Combine(folder,"settings.json");
+            var first=Settings.LoadFrom(folder);
+            Assert.False(first.ReadError);
+            first.Light=true;first.Pins["192.0.2.1:22"]="SHA256:fixture";first.SaveTo(folder);
+            var restored=Settings.LoadFrom(folder);
+            Assert.True(restored.Light);Assert.Equal("SHA256:fixture",restored.Pins["192.0.2.1:22"]);
+            restored.Light=false;restored.SaveTo(folder);
+            Assert.False(Settings.LoadFrom(folder).Light);
+            Assert.Single(Directory.GetFiles(folder));
+            if(OperatingSystem.IsMacOS()){
+                const UnixFileMode privateFile=UnixFileMode.UserRead|UnixFileMode.UserWrite;
+                Assert.Equal(privateFile,File.GetUnixFileMode(file));
+                Assert.Equal(privateFile|UnixFileMode.UserExecute,File.GetUnixFileMode(folder));
+            }
+            File.WriteAllText(file,"broken");
+            var invalid=Settings.LoadFrom(folder);Assert.True(invalid.ReadError);
+            Assert.Throws<Problem>(()=>invalid.SaveTo(folder));
+            Assert.Equal("broken",File.ReadAllText(file));
+        }finally{temp.Delete(true);}
+    }
     [Fact]public void SecretsNotStored()
     {
         var json=JsonSerializer.Serialize(new Settings());
@@ -242,13 +267,15 @@ public class Tests
         if(Environment.GetEnvironmentVariable("RELAY_TEST_GITHUB")!="1")return;
         var latest=await Release.Latest(default);Assert.Equal(40,latest.Revision.Length);
     }
+    static string FixturePython=>Environment.GetEnvironmentVariable("RELAY_TEST_PYTHON")
+        ??(OperatingSystem.IsMacOS()?"python3":"python");
     [Theory]
     [InlineData("rsa")]
     [InlineData("ed25519")]
     public async Task Loopback(string kind)
     {
         if(Environment.GetEnvironmentVariable("RELAY_SSH_TEST")!="1")return;
-        using var process=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("python"){
+        using var process=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(FixturePython){
             ArgumentList={System.IO.Path.GetFullPath("../../../ssh_fixture.py",AppContext.BaseDirectory),kind},
             UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true})!;
         using var timeout=new CancellationTokenSource(30000);
@@ -273,7 +300,7 @@ public class Tests
     public async Task MaintenanceViaSsh(string role)
     {
         if(Environment.GetEnvironmentVariable("RELAY_SSH_TEST")!="1")return;
-        using var fixture=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("python"){
+        using var fixture=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(FixturePython){
             ArgumentList={System.IO.Path.GetFullPath("../../../ssh_fixture.py",AppContext.BaseDirectory),role},
             UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true})!;
         using var timeout=new CancellationTokenSource(20000);
@@ -282,7 +309,7 @@ public class Tests
         await fixture.StandardOutput.ReadLineAsync(ct);
         var pin=await fixture.StandardOutput.ReadLineAsync(ct);
         using var session=HeadlessUnitTestSession.StartNew(typeof(Tests));
-        await session.Dispatch(async ()=>{
+        await session.Dispatch<bool>(async ()=>{
             var window=new MainWindow(new Settings(),()=>{});
             var prefs=(Settings)typeof(Shell).GetField("prefs",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!;
             prefs.Remember=false;
@@ -314,12 +341,45 @@ public class Tests
                 Assert.Null(Find("Проверить DNS и порты"));
             }
             window.Close();
+            return true;
         },ct);
         await fixture.WaitForExitAsync(ct);Assert.True(fixture.ExitCode==0,await fixture.StandardError.ReadToEndAsync(ct));
     }
-    [Fact]public async Task Windows()
+    [Fact]public async Task MenuQuitHonoursBusyState()
     {
-        if(!OperatingSystem.IsWindows())return;
+        using var session=HeadlessUnitTestSession.StartNew(typeof(Tests));
+        await session.Dispatch<bool>(async ()=>{
+            const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            // Exercise the same close path Avalonia's desktop lifetime calls for Quit.
+            var close=typeof(Window).GetMethod("CloseCore",flags,null,[typeof(WindowCloseReason),typeof(bool),typeof(bool)],null)!;
+            void Quit(Window window)=>close.Invoke(window,[WindowCloseReason.ApplicationShutdown,false,false]);
+            static void Click(Window dialog,string label)
+            {
+                dialog.UpdateLayout();
+                dialog.GetVisualDescendants().OfType<Button>().Single(c=>AutomationProperties.GetName(c)==label)
+                    .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            }
+            var idle=new MainWindow(new Settings(),()=>{});idle.Show();Quit(idle);Assert.False(idle.IsVisible);
+            var active=new MainWindow(new Settings(),()=>{});active.Show();
+            typeof(Shell).GetField("busy",flags)!.SetValue(active,true);
+            Quit(active);
+            if(!OperatingSystem.IsMacOS()){Assert.False(active.IsVisible);return true;}
+            var prompt=Assert.Single(active.OwnedWindows);
+            Assert.True(active.IsVisible);Quit(active);
+            Assert.Same(prompt,Assert.Single(active.OwnedWindows));
+            Click(prompt,"Отмена");
+            var pending=typeof(MainWindow).GetField("closePromptOpen",flags)!;
+            for(int i=0;i<100 && (bool)pending.GetValue(active)!;i++)await Task.Delay(5);
+            Assert.False((bool)pending.GetValue(active)!);
+            Assert.True(active.IsVisible);Assert.Empty(active.OwnedWindows);
+            Quit(active);Click(Assert.Single(active.OwnedWindows),"Закрыть");
+            for(int i=0;i<100 && active.IsVisible;i++)await Task.Delay(5);
+            Assert.False(active.IsVisible);
+            return true;
+        },default);
+    }
+    [Fact]public async Task DesktopScreens()
+    {
         using var session=HeadlessUnitTestSession.StartNew(typeof(Tests));
         await session.Dispatch(()=>{
             void Shot(Window window,string name){
@@ -361,6 +421,12 @@ public class Tests
             var type=window.GetType();var page=type.GetField("page",flags)!;
             foreach(string screen in new[]{"Options","Settings","Log"}){
                 type.GetMethod("Go",flags)!.Invoke(window,[Enum.Parse(page.FieldType,screen)]);Shot(window,screen);
+                if(screen=="Settings"){
+                    var descriptions=window.GetVisualDescendants().OfType<TextBlock>().Select(c=>c.Text).ToArray();
+                    Assert.Contains(OperatingSystem.IsMacOS()?"Для приложения":"Для приложения и установщика",descriptions);
+                    Assert.Contains(OperatingSystem.IsMacOS()?"Для обновления замените приложение версией из нового DMG.":"Для обновления приложения запустите новую версию Setup.",descriptions);
+                    if(OperatingSystem.IsMacOS())Assert.DoesNotContain("Для обновления приложения запустите новую версию Setup.",descriptions);
+                }
             }
             window.Close();
             if(!OperatingSystem.IsWindows())return;var setup=new Setup(false,new Settings());setup.Show();Shot(setup,"setup");setup.Close();
