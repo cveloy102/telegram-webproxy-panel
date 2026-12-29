@@ -20,6 +20,9 @@ After=network-online.target
 [Service]
 Type=exec
 ExecStart=/usr/bin/python3 {CURRENT}/panel/updater.py run
+CacheDirectory=relay-updater
+CacheDirectoryMode=0700
+Environment=HOME=/var/cache/relay-updater
 UMask=0077
 StandardOutput=null
 StandardError=journal
