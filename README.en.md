@@ -50,6 +50,8 @@ Up to 16 active MTProxy secrets. Key-list changes briefly restart the proxy. Onl
 
 ## Operations
 
+**Управление → Обновления** checks stable panel releases every 12 hours. Confirm with the owner password and a fresh 2FA code. The same [signed update](docs/UPDATES.md) runs independently of the browser or SSH session. Connections can drop while services restart. Older installations need one console upgrade first.
+
 ```bash
 relay-panel update      # update to the latest published version
 relay-panel menu        # installer menu: update, check, add a component

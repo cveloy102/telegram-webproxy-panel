@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="csrf" content="{{csrf}}">
+  <title>RELAY / Обновления</title>
+  <link rel="stylesheet" href="/control/static/panel.css">
+  {% include 'favicon.html' %}
+</head>
+<body><div id="fsociety-preview"><div class="fc">
+{% include 'header.html' %}
+{% include 'navigation.html' %}
+<main class="fc-main" id="up-page">
+  <div class="fc-heading">
+    <div><div class="fc-label">СТАБИЛЬНЫЙ КАНАЛ</div><h2>Обновления панели</h2></div>
+    <button class="fc-button" id="up-check" disabled>Проверить обновления</button>
+  </div>
+  <section class="up-card">
+    <div class="fc-label">УСТАНОВЛЕНО</div>
+    <div id="up-version">—</div>
+    <strong id="up-state" role="status">Получаю данные…</strong>
+    <p id="up-time"></p>
+    <button id="up-open" class="fc-button fc-primary" hidden>Обновить</button>
+    <div id="up-job" hidden>
+      <p id="up-stage" role="status"></p>
+      <progress max="8" aria-label="Этапы обновления"></progress>
+      <p id="up-hint"></p>
+    </div>
+    <div role="alert" id="up-error"></div>
+  </section>
+  <section id="up-release" hidden>
+    <h3></h3>
+    <div id="up-notes"></div>
+    <a target="_blank" rel="noopener noreferrer">Открыть релиз на GitHub ↗</a>
+  </section>
+  <section>
+    <h3>История обновлений</h3>
+    <div id="up-history">Здесь появятся результаты установки.</div>
+  </section>
+  <dialog id="up-dialog" aria-labelledby="up-title">
+    <form id="up-form" method="post">
+      <h3 id="up-title"></h3>
+      <p>Перед установкой сервер сохранит копию для отката. Панель, прокси и VPN могут быть недоступны несколько минут.</p>
+      <label>Пароль владельца<input type="password" name="password" required autocomplete="current-password" maxlength="256"></label>
+      <label>Новый код 2FA<input name="otp" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>
+      <p role="alert" id="up-invalid"></p>
+      <div class="up-actions">
+        <button type="button" class="fc-button" id="up-cancel">Отмена</button>
+        <button class="fc-button fc-primary">Начать обновление</button>
+      </div>
+    </form>
+  </dialog>
+</main>
+</div></div></body></html>

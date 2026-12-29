@@ -23,6 +23,30 @@ import app as panel
 from helper import Controller, atomic
 
 class PanelTests(unittest.TestCase):
+    def test_update_requires_owner_origin_csrf_password_and_fresh_otp(self):
+        from unittest.mock import patch
+        base='https://proxy.example.com'
+        url='/control/api/updates'
+        self.assertEqual(self.client.get(url,base_url=base).status_code,401)
+        self.assertEqual(self.client.get('/control/updates',base_url=base).status_code,302)
+        self.setup_owner()
+        with patch('buferturn_routes.config',return_value=None):
+            page=self.client.get('/control/updates',base_url=base)
+        self.assertEqual(page.status_code,200)
+        token=re.search(r'name="csrf" content="([^"]+)"',page.text).group(1)
+        headers={'Origin':base,'X-CSRF-Token':token}
+        step=panel.owner()['last_step']+1
+        data=dict(op='start',tag='v0.8.0',password='bad',otp=panel.otp(panel.owner()['totp'],step))
+        def post():return self.client.post(url,base_url=base,json=data,headers=headers)
+        with patch.object(panel,'helper',return_value={}) as helper:
+            self.assertEqual(self.client.post(url,base_url=base,json=data).status_code,403)
+            self.assertEqual(post().status_code,403)
+            helper.assert_not_called()
+            data['password']='a-long-test-password'
+            self.assertEqual(post().status_code,200)
+            self.assertEqual(post().status_code,403)
+            helper.assert_called_once_with({'op':'updates.start','tag':'v0.8.0'})
+
     def test_rename_all_protocols_requires_owner_csrf_and_forwards_exact_id(self):
         from unittest.mock import patch
         url='https://proxy.example.com'

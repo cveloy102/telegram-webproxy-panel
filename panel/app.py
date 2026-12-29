@@ -360,6 +360,40 @@ def login():
     session.clear();session['owner']=True;session.permanent=True;csrf()
     return redirect(PREFIX+'/')
 
+@app.get(PREFIX+'/updates')
+def updates_page():
+    if not authorized():return redirect(PREFIX+'/')
+    return render_template('updates.html',csrf=csrf())
+
+@app.get(PREFIX+'/api/updates')
+def updates_state():
+    try:return jsonify(helper({'op':'updates.status'}))
+    except (ValueError,OSError):return jsonify(error='Служба обновлений недоступна.'),503
+
+@app.post(PREFIX+'/api/updates')
+def updates_action():
+    data=request.get_json()
+    if data.get('op') not in ('check','start'):abort(400)
+    payload={'op':'updates.'+data['op']}
+    if data['op']=='start':
+        if limited():return jsonify(error='Слишком много попыток. Повтори через 15 минут.'),429
+        value=owner()
+        password=data.get('password')
+        step=otp_step(value['totp'],data.get('otp'))
+        verified=False
+        if (step is not None and isinstance(password,str) and len(password)<=256
+                and hmac.compare_digest(password_hash(password,value['salt']),value['hash'])):
+            with db() as conn:
+                verified=conn.execute('UPDATE owner SET last_step=? WHERE id=1 AND last_step<?',
+                                      (step,step)).rowcount==1
+        if not verified:
+            failed()
+            return jsonify(error='Проверь пароль и введи новый код 2FA.'),403
+        payload['tag']=data.get('tag')
+    try:return jsonify(helper(payload))
+    except ValueError as error:return jsonify(error=str(error)),409
+    except OSError:return jsonify(error='Служба обновлений недоступна.'),503
+
 @app.post(PREFIX+'/logout')
 def logout():
     session.clear()
@@ -425,7 +459,7 @@ def api_ack():
 
 @app.get(PREFIX+'/static/<path:name>')
 def assets(name):
-    if name not in ('panel.css','panel.js','monitor.js','monitor.css','hysteria.css','hysteria.js','amnezia.js','backups.js','backups.css','migration.js','cascade.js','cascade.css','svalka.js','svalka.css','buferturn.js','buferturn.css','qwdtt.js','favicon.svg','favicon.ico','apple-touch-icon.png'):
+    if name not in ('updates.js','updates.css','panel.css','panel.js','monitor.js','monitor.css','hysteria.css','hysteria.js','amnezia.js','backups.js','backups.css','migration.js','cascade.js','cascade.css','svalka.js','svalka.css','buferturn.js','buferturn.css','qwdtt.js','favicon.svg','favicon.ico','apple-touch-icon.png'):
         abort(404)
     return app.send_static_file(name)
 

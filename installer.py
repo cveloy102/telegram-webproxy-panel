@@ -454,7 +454,7 @@ def preflight(existing,clean=True):
 def packages(extra=()):
     env={**os.environ,'DEBIAN_FRONTEND':'noninteractive'}
     run('apt-get','update',env=env)
-    run('apt-get','-o','Dpkg::Options::=--force-confold','install','-y','--no-install-recommends','ca-certificates','curl','build-essential','golang-go','libssl-dev','zlib1g-dev','nftables','kmod','iproute2','iputils-ping','wireguard-tools','conntrack','patch','caddy','python3-flask','python3-qrcode','python3-pil','gunicorn','python3-yaml','age','rclone',*extra,env=env)
+    run('apt-get','-o','Dpkg::Options::=--force-confold','install','-y','--no-install-recommends','ca-certificates','openssl','curl','build-essential','golang-go','libssl-dev','zlib1g-dev','nftables','kmod','iproute2','iputils-ping','wireguard-tools','conntrack','patch','caddy','python3-flask','python3-qrcode','python3-pil','gunicorn','python3-yaml','age','rclone',*extra,env=env)
 
 def users():
     import pwd
@@ -590,6 +590,7 @@ def activate(standby=False):
     run('systemctl','enable','relay-cascade','relay-monitor')
     run('systemctl','restart','relay-monitor')
     restart_cascade()
+    run('systemctl','enable','--now','relay-update-check.timer')
     run('systemctl','enable','--now','tproxy-firewall')
     run('systemctl','enable','mtproxy','tproxy-server','relay-helper','relay-panel','relay-refresh.timer')
     run('systemctl','reset-failed','mtproxy','tproxy-server','relay-helper','relay-panel')
@@ -628,9 +629,10 @@ def health(domain,public=True):
 
 class Steps:
     """Numbered progress lines; a finished step gets a check mark and its duration."""
-    def __init__(self,names):self.names=list(names);self.index=0;self.started=None
+    def __init__(self,names,report=None):self.report=report;self.names=list(names);self.index=0;self.started=None
     def next(self):
         self.done();self.index+=1;self.started=time.monotonic()
+        if self.report:self.report(self.index+2)
         print('\n'+accent('['+str(self.index)+'/'+str(len(self.names))+']')+' '+bold(self.names[self.index-1]+'…'),flush=True)
     def done(self):
         if self.started is None:return
@@ -752,7 +754,11 @@ def main():
     modes.add_argument('--recover',action='store_true',help='Открыть мастер восстановления из зашифрованной копии')
     modes.add_argument('--exit-node',action='store_true',help='Установить только зарубежный выходной узел каскада')
     modes.add_argument('--prepare-cascade',action='store_true',help='Подготовить туннель до установки, если Telegram недоступен из RU')
+    parser.add_argument('--signed-target',help=argparse.SUPPRESS)
     args=parser.parse_args()
+    if args.signed_target is not None:
+        if not args.update or args.signed_target != 'v'+VERSION or not STATE.exists():
+            raise RuntimeError('Версия установщика не совпадает с релизом.')
     if not human_date(args.revision_date):args.revision_date=''
     os.umask(0o077)
     if P('/etc/relay-cascade/exit.json').exists() and not STATE.exists() and not (args.prepare_cascade or args.add_buferturn or args.recover):
@@ -767,7 +773,7 @@ def main():
         install_exit(sys.modules[__name__],args.source.resolve());return
     existing=json.loads(STATE.read_text()) if STATE.exists() else None
     from recovery_wizard import pending, run_wizard
-    if args.add_buferturn and pending():
+    if (args.add_buferturn or args.signed_target) and pending():
         raise RuntimeError('Сначала заверши восстановление панели.')
     if args.recover or pending():
         run_wizard(args.source.resolve(),args.revision,setup=sys.modules[__name__]);return
@@ -779,12 +785,18 @@ def main():
     from migration_state import blocked, mutation
     if blocked():raise RuntimeError('Сервер остановлен для переезда, поэтому обновление не запустится. Вернуть его в работу: relay-panel migration resume. Состояние: relay-panel migration status.')
     with contextlib.ExitStack() as guards:
-        guards.enter_context(mutation())
+        from migration_state import exclusive
+        guards.enter_context(exclusive() if args.signed_target else mutation())
         import fcntl
         lock=guards.enter_context(open_install_lock())
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise RuntimeError('Установщик уже запущен в другом окне. Дождись, пока он закончит.') from None
         print('\n'+bold('AutoTURN')+accent(' relay')+dim(' · установщик · '+version_text(VERSION,args.revision_date))+'\n')
+        if args.signed_target:
+            from updater import version, progress
+            existing=json.loads(STATE.read_bytes())
+            if version(args.signed_target)<=version('v'+existing['version']):
+                raise RuntimeError('Эта версия уже установлена или устарела.')
         if args.add_buferturn:
             add_buferturn(existing,args)
             return
@@ -827,14 +839,14 @@ def main():
         if existing:print('  Ключи, пароль, 2FA и статистика сохранятся. Перед обновлением делается копия; если что-то пойдёт не так, прежняя версия вернётся сама.')
         if mode=='add' and update_state(existing,args)=='newer':print('  Заодно панель обновится до версии '+version_text(VERSION,args.revision_date)+'.')
         print('  Это займёт несколько минут. Не закрывай консоль до конца.')
-        if ask('\nНачать? да / нет','нет',yes_no)!='да':print('Отменено. На сервере ничего не изменено.');return
+        if not args.signed_target and ask('\nНачать? да / нет','нет',yes_no)!='да':print('Отменено. На сервере ничего не изменено.');return
         requested_buferturn=options.pop('buferturn_domain',None) if not existing else None
         directory('/etc/relay-panel',mode=0o700)
         if not existing:json_write(STATE,options,mode=0o600)
         names=['Устанавливаю системные пакеты','Собираю Telegram-прокси и проверяю его тестами']
         if existing:names.append('Сохраняю копию для отката')
         names+=['Настраиваю '+joined(['панель']+component_names(options)),'Запускаю службы','Проверяю HTTPS-сертификат и сайт']
-        steps=Steps(names)
+        steps=Steps(names,progress if args.signed_target else None)
         print(dim('Подробный журнал: '+str(LOG)))
         steps.next()
         if requested_buferturn:packages(extra=('python3-venv',))
@@ -866,7 +878,9 @@ def main():
                 if snapshot:
                     print('\n'+red('Не получилось.')+' Возвращаю предыдущую версию…',flush=True)
                     from manage import restore_internal
+                    if args.signed_target:progress(9)
                     restore_internal(snapshot)
+                    if args.signed_target:progress(10)
                     print(green('Предыдущая версия восстановлена, всё работает как до обновления.'))
                 else:
                     subprocess.run(['systemctl','stop',*SERVICES],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -880,6 +894,7 @@ def main():
             from manage import prune_backups,prune_releases
             prune_releases();prune_backups()
         except OSError:pass
+        if args.signed_target:return
         from manage import show_access
         print('\n'+green('Готово. '+('Панель установлена.' if mode=='install' else 'Обновление установлено.'))+'\n');show_access()
         if requested_buferturn:

@@ -114,6 +114,24 @@ class EntryMenus(unittest.TestCase):
         self.run.assert_any_call('systemctl','restart','relay-helper','relay-panel')
         self.install.assert_not_called();self.assertEqual(self.state.read_bytes(),before)
 
+    def test_signed_upgrade_checks_target_and_reports_rollback_without_input(self):
+        self.options['version']='0.1.0'
+        self.existing()
+        sys.argv.extend(['--update','--signed-target','v'+setup.VERSION,'--revision','a'*40])
+        self.install.side_effect=RuntimeError('activation error')
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch('builtins.input',side_effect=AssertionError('unexpected prompt')))
+            stack.enter_context(patch('migration_state.exclusive',side_effect=contextlib.nullcontext))
+            stack.enter_context(patch.object(setup,'users'))
+            stack.enter_context(patch.object(setup,'directory'))
+            stack.enter_context(patch.object(setup,'build',return_value=(Path('relay'),Path('mtproxy'))))
+            report=stack.enter_context(patch('updater.progress'))
+            restore=stack.enter_context(patch('manage.restore_internal'))
+            with self.assertRaisesRegex(RuntimeError,'activation error'):
+                setup.main()
+            restore.assert_called_once_with(self.folder/'copy.tar.gz')
+            self.assertEqual([call.args[0] for call in report.call_args_list],[3,4,5,6,9,10])
+
     def test_ctrl_c_during_activation_rolls_back_previous_version(self):
         self.existing()
         self.install.side_effect=KeyboardInterrupt

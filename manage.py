@@ -284,6 +284,9 @@ def main():
         if len(sys.argv)!=2:raise ValueError('Команда не принимает адреса или ключи как аргументы: relay-panel add-buferturn')
         launcher=P(__file__).resolve().with_name('installer.py')
         os.execv('/usr/bin/python3',['/usr/bin/python3',str(launcher),'--add-buferturn'])
+    if command=='update' and (ROOT/'install.json').exists() and 'RELAY_PANEL_REF' not in os.environ:
+        from panel.updater import console
+        sys.exit(console())
     if command in ('update','menu'):
         code=installer(['--update'] if command=='update' else [])
         if code:sys.exit(code)

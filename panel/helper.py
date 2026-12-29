@@ -88,6 +88,9 @@ class Controller:
             raise RuntimeError('Change rolled back; previous keys restored') from None
 
     def call(self, request):
+        if request.get('op') in ('updates.status','updates.check','updates.start'):
+            from updater import control
+            return control(request['op'], request.get('tag'))
         with self.lock, mutation() if request.get('op') not in ('status','key') else nullcontext():
             state = self.read()
             previous = copy.deepcopy(state)

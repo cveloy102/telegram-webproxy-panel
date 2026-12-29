@@ -14,12 +14,44 @@ MTPROXY_HARDEN=HARDEN.replace('AF_UNIX AF_INET AF_INET6','AF_UNIX AF_INET AF_INE
 
 def units():
     result = {
+'relay-updater.service':f'''[Unit]
+Description=Install a verified Relay release
+After=network-online.target
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 {CURRENT}/panel/updater.py run
+UMask=0077
+StandardOutput=null
+StandardError=journal
+''',
+'relay-update-check.service':f'''[Unit]
+Description=Check stable Relay releases
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 {CURRENT}/panel/updater.py check
+StateDirectory=relay-updates
+StateDirectoryMode=0700
+UMask=0077
+{HARDEN}CapabilityBoundingSet=
+''',
+'relay-update-check.timer':'''[Unit]
+Description=Check for stable Relay releases twice a day
+[Timer]
+OnActiveSec=1min
+OnUnitActiveSec=12h
+RandomizedDelaySec=30s
+[Install]
+WantedBy=timers.target
+''',
 'relay-helper.service':f'''[Unit]
 Description=Relay Panel local key controller
 After=network.target
 [Service]
 ExecStart=/usr/bin/python3 {CURRENT}/panel/helper.py
 Restart=on-failure
+StateDirectory=relay-updates
+StateDirectoryMode=0700
 RuntimeDirectory=relay-helper
 RuntimeDirectoryMode=0750
 Group=relayadmin
