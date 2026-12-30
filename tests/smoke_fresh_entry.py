@@ -13,6 +13,7 @@ from unittest.mock import patch
 if os.getenv('GITHUB_ACTIONS')!='true' or os.geteuid()!=0:raise SystemExit('Expendable GitHub runner only')
 ROOT=Path(__file__).resolve().parents[1];sys.path[:0]=[str(ROOT),str(ROOT/'panel')]
 import installer as setup
+from ci_caddy_loopback import fixture_port_checker
 import hysteria_install
 import buferturn_install
 from helper import Controller as Telegram
@@ -91,6 +92,7 @@ answers+=['sync.example.com'] if want_svalka else []
 answers+=[BT_DOMAIN] if want_bufer else []
 answers+=['да']
 with patch.object(sys,'argv',['installer.py','--source',str(ROOT),'--revision','fresh-'+mode]),\
+     patch.object(setup,'check_tcp_port',fixture_port_checker(setup.check_tcp_port)),\
      patch.object(setup,'public_ipv4',return_value='1.1.1.1'),patch.object(setup,'check_dns'),\
      patch.object(setup,'caddyfile',local_caddy),patch.object(setup,'health',lambda domain,public=True:health(domain,public=False)),\
      patch('hysteria_install.activate',local_hysteria),patch('manage.show_access'),\

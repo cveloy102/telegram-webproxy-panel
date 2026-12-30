@@ -6,6 +6,8 @@ systemd drop-in adapts the real Caddyfile and narrows only wildcard HTTPS listen
 import json
 import os
 from pathlib import Path
+import re
+import socket
 import shutil
 import subprocess
 import sys
@@ -23,15 +25,56 @@ def adapt(doc):
     return doc
 
 
+DROPIN = Path('/run/systemd/system/caddy.service.d/90-relay-panel-ci-loopback.conf')
+
+
+def only_runner_proxy(sockets):
+    rows = [line.split(None, 5) for line in sockets.splitlines() if line.strip()]
+    return bool(len(rows) == 1 and len(rows[0]) == 6 and rows[0][0] == 'LISTEN'
+                and rows[0][3] == '127.0.0.2:443'
+                and re.fullmatch(r'users:\(\("outbound-proxy",pid=\d+,fd=\d+\)\)', rows[0][5]))
+
+
+def runner_listener():
+    return only_runner_proxy(subprocess.check_output(['ss','-H','-ltnp','sport = :443'], text=True))
+
+
+def bind_lab_port(port):
+    for family,address in ((socket.AF_INET,'127.0.0.1'),(socket.AF_INET6,'::')):
+        try:
+            with socket.socket(family,socket.SOCK_STREAM) as check:
+                check.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+                if family==socket.AF_INET6:
+                    check.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,1)
+                check.bind((address,port))
+        except OSError as error:
+            if family==socket.AF_INET6 and error.errno in (97,99):
+                continue  # same unsupported-family rule as installer.check_tcp_port
+            raise RuntimeError(f'Port {port} is not available for the test Caddy listener') from error
+
+
+def fixture_port_checker(stock):
+    def check(port):
+        try:
+            return stock(port)
+        except RuntimeError:
+            if (port != 443 or os.environ.get('GITHUB_ACTIONS') != 'true'
+                    or not DROPIN.is_file() or not runner_listener()):
+                raise
+            # Stock is right: wildcard IPv4 is busy. The test service actually binds
+            # only loopback IPv4; preserve the real IPv6 bind check as well.
+            return bind_lab_port(port)
+    return check
+
+
 def install():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or os.geteuid() != 0:
         raise SystemExit('Disposable root GitHub Actions runner only')
-    sockets = subprocess.check_output(['ss','-H','-ltn','sport = :443'], text=True)
-    if not any('127.0.0.2:443' in line.split() for line in sockets.splitlines()):
+    if not runner_listener():
         print('No runner proxy on 127.0.0.2:443; using unmodified Caddy service')
         return
     helper = Path('/run/relay-panel-ci-caddy-loopback.py')
-    override = Path('/run/systemd/system/caddy.service.d/90-relay-panel-ci-loopback.conf')
+    override = DROPIN
     override.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     shutil.copyfile(__file__, helper)
     helper.chmod(0o644)
