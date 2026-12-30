@@ -25,6 +25,34 @@
  const definitions=new Map(), loads=new Map();
  const build=document.querySelector('meta[name=pt-build]').content;
  const asset='/control/static/'+encodeURIComponent(build)+'/';
+ // Only bundled, build-versioned artwork is retained across route changes.
+ // A private upload is fetched no-store, decoded to a transient in-memory
+ // data URL, and discarded when its route ends or its catalogue entry goes.
+ const stockArtwork=new Map(), defaultIcon='RJ-45';
+ function decodedArtwork(local,id,stock,signal){
+   const map=stock?stockArtwork:local;
+   if(map.has(id))return map.get(id);
+   const item={image:null};
+   const deadline=signal&&AbortSignal.any&&AbortSignal.timeout?AbortSignal.any([signal,AbortSignal.timeout(10000)]):signal;
+   const src=stock?Promise.resolve(asset+'device-icons/'+encodeURIComponent(id)+'.ico'):
+     window.fetch('/control/api/device-icons/'+encodeURIComponent(id),{cache:'no-store',credentials:'same-origin',signal:deadline})
+      .then(async r=>{
+       if(!r.ok)throw Error('artwork unavailable');
+       const blob=await r.blob();
+       return new Promise((ok,fail)=>{const reader=new FileReader();reader.onload=()=>ok(reader.result);reader.onerror=fail;reader.readAsDataURL(blob)});
+      });
+   item.ready=src.then(async url=>{
+     if(!stock&&(signal?.aborted||map.get(id)!==item))throw new DOMException('Left screen','AbortError');
+     const image=new Image();image.src=url;await image.decode();
+     if(!stock&&(signal?.aborted||map.get(id)!==item))throw new DOMException('Left screen','AbortError');
+     item.image=image;return image
+   }).catch(error=>{if(map.get(id)===item)map.delete(id);throw error});
+   // The preload is optional, including on an aborted route.
+   item.ready.catch(()=>{});
+   map.set(id,item);
+   return item
+ }
+
  let scope, active=location.pathname, seq=0, inflight;
  let navIndex=0;
  const historyKey='panelturn-route-index';
@@ -35,7 +63,7 @@
  };
  // A mounted route owns its DOM, events and polling. Late responses may only
  // touch its detached subtree, never a new profile with the same element IDs.
- function lifetime(root,prepared=new Map(),cancelPreparation=()=>{}){
+ function lifetime(root,prepared=new Map(),cancelPreparation=()=>{},artwork=new Map()){
   const stop=new AbortController(), timers=new Set(), intervals=new Set(), observers=[], cleanup=[], guards=[];
   const listen=(target,type,fn,opts={})=>target.addEventListener(type,fn,{
     ...(typeof opts==='boolean'?{capture:opts}:opts),signal:stop.signal
@@ -74,7 +102,9 @@
     const combined=options.signal&&AbortSignal.any?AbortSignal.any([options.signal,stop.signal]):options.signal||stop.signal;
     return window.fetch(input,{...options,signal:combined}).finally(()=>{if(writing)ctx.writes--});
    },
-   revision:0,writes:0,dispose(){for(const fn of cleanup)try{fn()}catch{}stop.abort();cancelPreparation();prepared.clear();for(const t of timers)clearTimeout(t);
+   artwork:(id,stock)=>decodedArtwork(artwork,id,stock,stop.signal),
+   retainArtwork:ids=>{for(const id of artwork.keys())if(!ids.has(id))artwork.delete(id)},
+   revision:0,writes:0,dispose(){artwork.clear();for(const fn of cleanup)try{fn()}catch{}stop.abort();cancelPreparation();prepared.clear();for(const t of timers)clearTimeout(t);
     for(const t of intervals)clearInterval(t);for(const ob of observers)ob.disconnect()}
   };
   listen(root,'input',()=>ctx.edits++);
@@ -83,9 +113,9 @@
   return ctx;
  }
  const currentRoot=()=>document.querySelector('#fsociety-preview>.fc');
- function mount(prepared,cancelPreparation){
+ function mount(prepared,cancelPreparation,artwork){
   const root=currentRoot()||document;
-  scope=lifetime(root,prepared,cancelPreparation);
+  scope=lifetime(root,prepared,cancelPreparation,artwork);
   for(const name of new Set([routes.get(active),...common])){
    if(name&&definitions.has(name))definitions.get(name)(scope);
   }
@@ -121,9 +151,9 @@
   return !reason||confirm(reason);
  }
  function prepare(key,root,ctrl){
-   const reads=new Map();
+   const reads=new Map(),artwork=new Map();
    const entry=initialState.get(key);
-   if(!entry||!root.querySelector(entry[1]))return {reads,ready:Promise.resolve()};
+   if(!entry||!root.querySelector(entry[1]))return {reads,artwork,ready:Promise.resolve()};
    function read(path,timeout=15000){
     const signal=AbortSignal.any&&AbortSignal.timeout?AbortSignal.any([ctrl.signal,AbortSignal.timeout(timeout)]):ctrl.signal;
     // Keep the actual HTTP status and JSON parsing errors consumed by existing
@@ -143,10 +173,24 @@
     }
    });
    const icons=root.querySelector('#users')?read('/control/api/device-icons',20000):Promise.resolve();
+   const prepareArtwork=Promise.all([state,icons]).then(async ([stateResult,iconResult])=>{
+    let show=true;try{show=localStorage.getItem('pt-devices')!=='off'}catch{}
+    if(!show||ctrl.signal.aborted||!stateResult.response?.ok||!iconResult?.response?.ok)return;
+    const prefix=({panel:'tg',hysteria:'hy2',amnezia:'awg',qwdtt:'qwdtt'})[key];
+    const data=iconResult.data,rows=stateResult.data?.users||stateResult.data?.profiles;
+    if(!prefix||!Array.isArray(rows)||!Array.isArray(data?.icons)||!data.devices)return;
+    const stock=new Set(data.icons.filter(i=>i.stock).map(i=>i.id));
+    const visible=[...rows.slice(0,12),...rows.filter(u=>u.id==='default')];
+    const ids=new Set(visible.map(u=>data.devices[prefix+':'+u.id]?.icon||defaultIcon));
+    const jobs=[...ids].map(id=>decodedArtwork(artwork,id,stock.has(id)||id===defaultIcon,ctrl.signal).ready);
+    // Limit additional visual warming; slow or failed images never pin a route.
+    let timer;await Promise.race([Promise.allSettled(jobs),new Promise(ok=>timer=setTimeout(ok,700))]).finally(()=>clearTimeout(timer));
+   }).catch(()=>{});
+
    // Slow or failing upstreams still open their standard error/loading UI
    // after a bounded wait. On timeout, mount reuses the pending reads.
    let timer;
-   return {reads,ready:Promise.race([Promise.all([chain,icons]),new Promise(ok=>timer=setTimeout(ok,2000))])
+   return {reads,artwork,ready:Promise.race([Promise.all([chain,icons,prepareArtwork]),new Promise(ok=>timer=setTimeout(ok,2000))])
      .finally(()=>clearTimeout(timer))};
  }
  async function go(url,pop=false,targetIndex=null){
@@ -204,7 +248,7 @@
    if(!pop)history.pushState({[historyKey]:++navIndex},'',url);
    else if(Number.isInteger(targetIndex))navIndex=targetIndex;else setIndex(navIndex);
    document.title=next.title;active=url.pathname;
-   mount(pending.reads,()=>ctrl.abort());
+   mount(pending.reads,()=>ctrl.abort(),pending.artwork);
    const focus=incoming.querySelector('.fc-protocol[aria-current]')||incoming.querySelector('.fc-main h2');
    if(focus){if(focus.tagName==='H2')focus.tabIndex=-1;focus.focus({preventScroll:true})}
    window.scrollTo(0,0);

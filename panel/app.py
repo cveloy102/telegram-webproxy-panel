@@ -19,7 +19,7 @@ from urllib.parse import quote
 
 import qrcode
 from telemetry import Monitor, cascade_indicator
-from flask import Flask, abort, jsonify, redirect, render_template, request, session, g
+from flask import Flask, abort, jsonify, redirect, render_template, request, session, g, send_file
 from migration_state import mutation, blocked, state as migration_state
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -47,7 +47,7 @@ def default_dashboard():
     # Telegram-only setup starts at its usable protocol instead of a dead tab.
     return PREFIX+('/amnezia' if AWG_UNIT.is_file() else '/telegram')
 
-from device_icons import BASE as ICON_API, MAX_UPLOAD, register_icons
+from device_icons import BASE as ICON_API, MAX_UPLOAD, STOCK, register_icons
 
 class PanelRequest(Flask.request_class):
     @property
@@ -65,6 +65,9 @@ def ui_build_id():
     for name in sorted(UI_ASSETS):
         digest.update(name.encode()+b'\0')
         digest.update(hashlib.sha256((pathlib.Path(app.static_folder)/name).read_bytes()).digest())
+    for name,p in sorted(STOCK.items()):
+        digest.update(('device-icon/'+name).encode()+b'\0')
+        digest.update(hashlib.sha256(p.read_bytes()).digest())
     # A template-only deployment may also change the mounted DOM contract.
     templates = pathlib.Path(app.root_path)/app.template_folder
     for template in sorted(templates.glob('*.html')):
@@ -242,7 +245,7 @@ def maintenance():
 
 @app.after_request
 def headers(response):
-    public_asset = request.endpoint=='versioned_asset' and response.status_code in (200, 206, 304)
+    public_asset = request.endpoint in ('versioned_asset','versioned_icon') and response.status_code in (200, 206, 304)
     response.headers['Cache-Control']='private, max-age=31536000, immutable' if public_asset else 'no-store'
     # Native form POSTs may send Origin:null under no-referrer.
     # Keep same-origin form provenance; do not disclose referrers externally.
@@ -566,6 +569,14 @@ def versioned_asset(build,name):
     if build != UI_BUILD or name not in UI_ASSETS:
         abort(404)
     return app.send_static_file(name)
+
+@app.get(PREFIX+'/static/<build>/device-icons/<name>.ico')
+def versioned_icon(build,name):
+    # Only immutable artwork bundled with the deployment; uploaded icons
+    # remain owner-only through the no-store API, never a static path.
+    if build != UI_BUILD or name not in STOCK:
+        abort(404)
+    return send_file(STOCK[name],mimetype='image/x-icon')
 
 @app.get(PREFIX+'/static/<path:name>')
 def assets(name):

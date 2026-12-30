@@ -582,11 +582,19 @@ class PanelTests(unittest.TestCase):
         for name,code,cached in [(app.UI_BUILD+'/terminal.js',200,True),
                 (app.UI_BUILD+'/jetbrains-mono-medium.ttf',200,True),
                 ('wrong/terminal.js',404,False),(app.UI_BUILD+'/no-such.js',404,False),
-                ('terminal.js',200,False)]:
+                ('terminal.js',200,False),(app.UI_BUILD+'/device-icons/RJ-45.ico',200,True),
+                ('wrong/device-icons/RJ-45.ico',404,False),
+                (app.UI_BUILD+'/device-icons/img-'+'a'*64+'.ico',404,False)]:
             with self.client.get('/control/static/'+name,base_url=url) as response:
                 self.assertEqual(response.status_code,code)
                 self.assertEqual(response.headers['Cache-Control'],
                     'private, max-age=31536000, immutable' if cached else 'no-store')
+
+    def test_stock_api_compatibility_remains_owner_only_no_store(self):
+        for name in ('RJ-45','img-'+'a'*64):
+            r=self.client.get('/control/api/device-icons/'+name,base_url='https://proxy.example.com')
+            self.assertEqual(r.status_code,401)
+            self.assertEqual(r.headers['Cache-Control'],'no-store')
 
     def test_every_asset_a_template_links_is_served(self):
         # A page whose script or stylesheet is missing from the allowlist silently breaks (СВАЛКА page, 2026-11).

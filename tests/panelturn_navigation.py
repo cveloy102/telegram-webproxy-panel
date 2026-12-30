@@ -39,6 +39,73 @@ def visual_navigation(pg,base):
     pg.set_viewport_size(dict(width=1440,height=900))
 
 
+def visual_artwork(pg,base,app,requests):
+    # Synthetic distinct stock/private/default images. Do not warm the assigned
+    # stock test art on the destination before recording its first paint.
+    from PIL import Image
+    from contextlib import closing
+    import io
+    pg.set_viewport_size(dict(width=2752,height=1152))
+    if not pg.url.endswith('/hysteria'):
+        pg.locator('a.fc-protocol[href="/control/hysteria"]').click()
+    pg.wait_for_url(base+'hysteria')
+    pg.wait_for_selector('#users [data-user]')
+    uid=pg.locator('#users [data-user]').first.get_attribute('data-user')
+    key='hy2:'+uid
+    image=io.BytesIO();Image.new('RGBA',(72,72),(255,45,62,255)).save(image,format='PNG')
+    data=image.getvalue();private='img-'+hashlib.sha256(data).hexdigest()
+    stock='OnePlus_15_Sand_Storm'
+    with closing(app.db()) as c,c:
+        old=c.execute('SELECT profile,device,icon,revision FROM pt_devices WHERE profile=?',(key,)).fetchone()
+        c.execute('INSERT INTO pt_images VALUES(?,?,?)',(private,'Fixture upload',data))
+
+    def assign(icon):
+        with closing(app.db()) as c,c:
+            c.execute('INSERT OR REPLACE INTO pt_devices VALUES(?,?,?,?)',(key,'Fixture',icon,'rev-'+str(time.time())))
+
+    def verify(expected,repeats):
+        traces=pg.evaluate('''async sequence=>{
+          const traces=[];
+          for(const [path,id] of sequence){
+            const seen=[],start=performance.now();
+            document.querySelector('a.fc-protocol[href="/control/'+path+'"]').click();
+            await new Promise(resolve=>{function tick(){
+              if(location.pathname.endsWith('/'+path)){
+                const imgs=Array.from(document.querySelectorAll('#users img.pt-image'));
+                seen.push(imgs.length>0&&imgs.every(i=>i.complete&&i.naturalWidth>0&&i.dataset.ptArtwork===id&&getComputedStyle(i).visibility==='visible'));
+              }
+              if(performance.now()-start<1000)requestAnimationFrame(tick);else resolve()
+            }requestAnimationFrame(tick)});
+            traces.push({path,seen})
+          }
+          return traces
+        }''',[['telegram','RJ-45'],['hysteria',expected]]*repeats)
+        for t in traces:
+            assert t['seen'] and all(t['seen']),('incomplete first artwork paint',t['path'],expected,t['seen'][:5])
+
+    try:
+        assign(stock);mark=len(requests);verify(stock,2)
+        hits=[p for p,d in requests[mark:] if '/device-icons/' in p]
+        assert sum(p.endswith('/'+stock+'.ico') for p in hits)==1,hits
+        assert not any(p.endswith('/RJ-45') for p in hits),hits
+        assign(private);mark=len(requests);verify(private,2)
+        hits=[p for p,d in requests[mark:] if '/device-icons/' in p]
+        assert hits.count('/control/api/device-icons/'+private)==2,hits
+        # The next visit must not draw an already removed private upload.
+        with closing(app.db()) as c,c:
+            c.execute('DELETE FROM pt_images WHERE id=?',(private,))
+            c.execute("UPDATE pt_devices SET icon='',revision='removed' WHERE profile=?",(key,))
+        mark=len(requests);verify('RJ-45',1)
+        assert not any(p.endswith('/'+private) for p,d in requests[mark:])
+        print('PASS: default/assigned stock and private artwork cold/warm first painted frames',flush=True)
+    finally:
+        with closing(app.db()) as c,c:
+            c.execute('DELETE FROM pt_devices WHERE profile=?',(key,))
+            if old:c.execute('INSERT INTO pt_devices VALUES(?,?,?,?)',old)
+            c.execute('DELETE FROM pt_images WHERE id=?',(private,))
+        pg.set_viewport_size(dict(width=1440,height=900))
+
+
 def run(root,baseline):
     sys.path[:0]=[str(root/'panel'),str(root/'tests')]
     import panelturn_fixture as fixture
@@ -55,7 +122,7 @@ def run(root,baseline):
         from unittest.mock import patch
         stack.enter_context(patch.object(app.monitoring,'snapshot',sample))
         requests=[];delay_post=[None]
-        delay_state=[False]
+        delay_state=[False];delay_artwork=[False]
         state_paths={'/control/api/state','/control/api/hy2/state','/control/api/awg/state','/control/api/qwdtt/state'}
         @app.app.before_request
         def observe():
@@ -63,6 +130,8 @@ def run(root,baseline):
             if request.method=='POST' and request.path==delay_post[0]:time.sleep(1.25)
             if delay_state[0] and request.path in state_paths:
                 time.sleep(.30)
+            if delay_artwork[0] and '/device-icons/' in request.path and request.method=='GET':
+                time.sleep(.28)
             if request.path.startswith('/control/api/monitor'):
                 time.sleep(.32) # reproduce the case in which telemetry is slower than HTML
         logging.getLogger('werkzeug').setLevel(logging.ERROR)
@@ -119,6 +188,9 @@ def run(root,baseline):
                 delay_state[0]=True
                 visual_navigation(pg,base)
                 delay_state[0]=False
+                delay_artwork[0]=True
+                visual_artwork(pg,base,app,requests)
+                delay_artwork[0]=False
                 # Outgoing screen really unmounts. No previous pollers or names survive.
                 change('hysteria');change('amnezia');end=len(requests);pg.wait_for_timeout(5400)
                 assert not any('/hy2/state' in p for p,d in requests[end:]),requests[end:]

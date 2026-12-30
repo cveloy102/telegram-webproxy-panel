@@ -1,12 +1,12 @@
 'use strict';
-PanelView.define('devices',function({document,fetch,MutationObserver,setTimeout}){
+PanelView.define('devices',function({document,fetch,MutationObserver,setTimeout,setInterval,artwork,retainArtwork}){
 
  const $=s=>document.querySelector(s);
  const protocol=({'/control/telegram':'tg','/control/amnezia':'awg','/control/hysteria':'hy2','/control/qwdtt':'qwdtt'})[location.pathname];
  const users=$('#users'), detail=$('#detail'), pack=$('#pt-pack'), error=$('#pt-error');
  const url='/control/api/device-icons', csrf=$('meta[name=csrf]').content;
  const show=$('#pt-show'), save=$('#pt-save'), upload=$('#pt-upload'), files=$('#pt-files'), model=$('#pt-device');
- let catalogue=null, target=null, pick='', expected=null, busy=false, generation=0;
+ let catalogue=null, catalogueFailed=false, target=null, pick='', expected=null, busy=false, generation=0;
  let keyboard=false, opener=null, focusedAssignment=null;
  const visible=el=>el?.isConnected&&!el.closest('dialog:not([open])')&&el.getClientRects().length>0;
  // Periodic protocol renders recreate the card. Remember only an actual
@@ -25,32 +25,21 @@ PanelView.define('devices',function({document,fetch,MutationObserver,setTimeout}
   if(tag==='button')el.type='button';
   return el
  };
- // This neutral bundled illustration is a display fallback, not an assignment.
- // Read its bytes once per page (the authenticated catalogue is intentionally
- // no-store); polling reconstructs rows but should not redownload it each time.
+ // Artwork is prepared once per route, and a stock resource may retain its
+ // versioned decoded image across screens. Private bytes never enter the
+ // shared stock map. Keep an undecoded image invisible instead of painting a
+ // broken rectangle; the row keeps its dimensions until decoding finishes.
  const defaultIcon='RJ-45';
- let defaultArtwork;
- function fallback(){
-  if(!defaultArtwork)defaultArtwork=fetch(url+'/'+defaultIcon,{signal:AbortSignal.timeout(10000)}).then(async response=>{
-   if(!response.ok)throw Error('default icon unavailable');
-   const blob=await response.blob();
-   return new Promise((ok,fail)=>{
-    const reader=new FileReader();reader.onload=()=>ok(reader.result);reader.onerror=fail;
-    reader.readAsDataURL(blob)
-   })
-  }).catch(reason=>{defaultArtwork=null;throw reason});
-  return defaultArtwork
- }
  function image(id){
-  const el=make('img','pt-image');
-  el.dataset.ptArtwork=id;
-  if(id===defaultIcon){
-   el.alt='';el.loading='lazy';
-   fallback().then(src=>{el.src=src}).catch(()=>{el.hidden=true});
-   return el
+  const stock=id===defaultIcon||catalogue?.icons.some(i=>i.id===id&&i.stock);
+  const item=artwork(id,stock);
+  const el=item.image?.cloneNode()||make('img','pt-image');
+  el.className='pt-image';el.dataset.ptArtwork=id;el.alt='';
+  if(!el.complete||!el.naturalWidth){
+   el.dataset.ptPending='true';
+   item.ready.then(decoded=>{el.src=decoded.src;return el.decode()}).then(()=>delete el.dataset.ptPending)
+     .catch(()=>{el.hidden=true;el.removeAttribute('src');el.parentElement?.setAttribute('title','Иконка недоступна')});
   }
-  el.alt='';el.loading='lazy';el.src=url+'/'+encodeURIComponent(id);
-  el.onerror=()=>{el.hidden=true;if(el.parentElement)el.parentElement.title='Иконка недоступна'};
   return el
  }
  async function request(path='',body=null,type='application/json'){
@@ -67,10 +56,11 @@ PanelView.define('devices',function({document,fetch,MutationObserver,setTimeout}
   const rev=++generation,data=await request();
   if(rev!==generation)return false;
   if(!Array.isArray(data.icons)||!data.devices)throw Error('Не удалось получить библиотеку');
+  retainArtwork(new Set(data.icons.filter(i=>!i.stock).map(i=>i.id)));
   catalogue=data;decorate();return true
  }
  function decorate(){
-  if(!users||!protocol)return;
+  if(!users||!protocol||(!catalogue&&!catalogueFailed))return;
   for(const row of users.querySelectorAll('[data-user]')){
    const item=catalogue?.devices[key(row.dataset.user)], old=row.querySelector('.pt-image');
    const id=show.checked?(item?.icon||defaultIcon):'';
@@ -108,7 +98,8 @@ PanelView.define('devices',function({document,fetch,MutationObserver,setTimeout}
    if(records.some(r=>[...r.addedNodes,...r.removedNodes].some(n=>!n.classList?.contains('pt-assign'))))decorate()
   });
   observer.observe(users,{childList:true});observer.observe(detail,{childList:true});
-  refresh().catch(e=>{decorate();$('#pt-library').textContent='Иконки · повторить загрузку';$('#pt-library').title=e.message})
+  refresh().catch(e=>{catalogueFailed=true;decorate();$('#pt-library').textContent='Иконки · повторить загрузку';$('#pt-library').title=e.message});
+  setInterval(()=>{if(!busy&&!pack.open&&!document.hidden)refresh().catch(()=>{})},10000)
  }
  function setBusy(flag){
   busy=flag;
