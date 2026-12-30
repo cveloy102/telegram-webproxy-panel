@@ -16,6 +16,7 @@ from contextlib import ExitStack
 import panelturn_fixture as fixture
 from panelturn_flows import profiles, workflows
 from panelturn_controls import controls
+from panelturn_cascade_led import cascade_led
 
 from playwright.sync_api import sync_playwright, expect
 from werkzeug.serving import make_server
@@ -235,6 +236,7 @@ def run(tmp, stack):
                     expect(pg.locator('#rm-body')).to_contain_text('34%')
                     pg.keyboard.press('Escape')
             print('PASS: stale/no-exit/down/disabled/unknown/healthy sample, two-tab icon conflict',flush=True)
+            cascade_led(pg,base,st)
             workflows(pg,base,st)
             # A signed-out deep link returns to the same explicit protocol
             # after owner login; expired sessions preserve the current route.

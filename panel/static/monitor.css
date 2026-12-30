@@ -81,3 +81,12 @@
 .rm-pair>div+div{padding-left:6px}
 .rm-pair strong small{display:block}
 }
+
+
+/* Preserve the prototype's small coloured cascade LED, independently of
+   generic button/link colours and without changing the label's width. */
+#fsociety-preview .fc [data-cascade-state] .pt-cascade-led{display:inline-block;flex:none;width:8px;height:8px;box-sizing:border-box;border:1.5px solid currentColor;border-radius:50%;margin-inline-start:.6em;vertical-align:1px;color:var(--fc-dim);background:transparent}
+#fsociety-preview .fc [data-cascade-state=healthy] .pt-cascade-led{color:var(--fc-green);background:currentColor}
+#fsociety-preview .fc [data-cascade-state=down] .pt-cascade-led{color:var(--fc-red);background:currentColor}
+#fsociety-preview .fc [data-cascade-state]:is([data-cascade-state=unknown],[data-cascade-state=stale],[data-cascade-state=noexit],[data-cascade-state=noprobe]) .pt-cascade-led{color:#ffd064;border-style:dashed}
+:root[data-theme=light] #fsociety-preview .fc [data-cascade-state]:is([data-cascade-state=unknown],[data-cascade-state=stale],[data-cascade-state=noexit],[data-cascade-state=noprobe]) .pt-cascade-led{color:#885500}

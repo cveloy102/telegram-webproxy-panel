@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'panel'))
-from telemetry import Rates,counters,Monitor
+from telemetry import Rates,counters,Monitor,cascade_indicator
 from unittest.mock import patch
 
 
@@ -48,6 +48,34 @@ class RateTests(unittest.TestCase):
                 self.assertTrue(monitor.snapshot(None)['cascade']['enabled'])
             with patch('telemetry.RUNTIME',Path(work)), patch('telemetry.time.time',return_value=117):
                 self.assertEqual(monitor.snapshot(None)['cascade'],{'unknown':True})
+
+    def test_cascade_indicator_requires_fresh_sample_and_responsive_exit(self):
+        host={'cpu':12,'ram':[100,200]}
+        good=dict(time=100,entry=host,exit=host,rtt=0,down=False,cascade={'enabled':True})
+        cases=[
+            ({},'healthy'),
+            ({'rtt':8.9},'healthy'),
+            ({'time':84},'stale'),
+            ({'time':101},'stale'),
+            ({'entry':{}},'stale'),
+            ({'entry':{'cpu':float('nan')}},'stale'),
+            ({'cascade':{'enabled':False},'entry':None,'exit':None},'disabled'),
+            ({'cascade':{'unknown':True}},'unknown'),
+            ({'cascade':{'enabled':1}},'unknown'),
+            ({'down':True,'rtt':-1,'exit':None},'down'),
+            ({'down':False,'rtt':12,'exit':None},'noexit'),  # ping alone
+            ({'exit':{'ram':[3,2],'cpu':'unknown'}},'noexit'),
+            ({'rtt':-1},'noprobe'),
+            ({'rtt':None},'noprobe'),
+            ({'rtt':float('nan')},'noprobe'),
+            ({'rtt':10**1000},'noprobe'),
+            ({'down':None},'noprobe'),
+        ]
+        for change,state in cases:
+            with self.subTest(state=state,fields=list(change)):
+                indicator=cascade_indicator(dict(good,**change),now=100)
+                self.assertEqual(indicator['state'],state)
+                self.assertTrue(indicator['text'])
 
     def test_protocol_fields(self):
         for proto in ('hy2','awg'):

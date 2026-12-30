@@ -2,6 +2,7 @@
 import datetime
 import json
 import logging
+import math
 from pathlib import Path
 import threading
 import time
@@ -79,6 +80,42 @@ def counters(proto, state):
         return state['checked_at'],{p['id']:(p['down_bytes'],p['up_bytes']) for p in state['profiles']}
     if not state.get('telemetry_ok'):return None
     return state['updated'],{p['id']:(p['down'],p['up']) for p in state['users']}
+
+
+def cascade_indicator(snapshot, now=None):
+    """Classify the *current* cascade, not merely its configured switch.
+
+    Monitor.snapshot already discards stale host and controller samples. Check
+    host age again for any caller providing a raw snapshot. A ping alone does
+    not establish that the exit's telemetry responder is healthy.
+    """
+    now = time.time() if now is None else now
+    def number(v):
+        return type(v) in (int,float) and -10**18 <= v <= 10**18 and math.isfinite(v)
+    def host(v):
+        return isinstance(v,dict) and (
+            number(v.get('cpu')) and 0 <= v['cpu'] <= 100 or
+            any(isinstance(v.get(k),(list,tuple)) and len(v[k])==2 and
+                all(number(x) and x >= 0 for x in v[k]) and
+                (k=='net' or 0 <= v[k][0] <= v[k][1] and v[k][1]>0)
+                for k in ('ram','disk','net')))
+    cascade = snapshot.get('cascade')
+    stamp = snapshot.get('time')
+    if not isinstance(cascade,dict) or cascade.get('unknown') or type(cascade.get('enabled')) is not bool:
+        state, text = 'unknown', 'Состояние каскада неизвестно'
+    elif cascade['enabled'] is False:
+        state, text = 'disabled', 'Каскад выключен'
+    elif not number(stamp) or not 0 <= now-stamp < 16 or not host(snapshot.get('entry')):
+        state, text = 'stale', 'Нет свежих данных мониторинга'
+    elif snapshot.get('down') is True:
+        state, text = 'down', 'Туннель недоступен'
+    elif not host(snapshot.get('exit')):
+        state, text = 'noexit', 'Нет свежих данных с выхода'
+    elif snapshot.get('down') is not False or not number(snapshot.get('rtt')) or snapshot['rtt'] < 0:
+        state, text = 'noprobe', 'Нет свежего замера туннеля'
+    else:
+        state, text = 'healthy', 'Каскад подключён: туннель и мониторинг выхода доступны'
+    return {'state':state,'text':text}
 
 
 class Monitor:

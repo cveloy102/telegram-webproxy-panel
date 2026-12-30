@@ -1,3 +1,6 @@
+{% set indicator=monitor_header().get('cascade_indicator', {'state':'unknown','text':'Состояние каскада неизвестно'}) %}
+{% macro cascade_attrs() -%}data-cascade-state="{{indicator.state}}" title="{{indicator.text}}" aria-label="Каскад: {{indicator.text}}"{%- endmacro %}
+{% macro cascade_label() -%}Каскад<span class="pt-cascade-led" aria-hidden="true"></span>{%- endmacro %}
 <div class="fc-navigation">
   <nav class="fc-protocols" aria-label="Протоколы">
     <span class="fc-label fc-nav-label">Протоколы</span>
@@ -7,14 +10,14 @@
     {% endfor %}
     </div>
   </nav>
-  <a class="fc-button pt-cascade" href="/control/cascade">Каскад</a>
+  <a class="fc-button pt-cascade" href="/control/cascade" {{cascade_attrs()}}>{{cascade_label()}}</a>
   <button class="fc-button pt-menu" type="button" aria-haspopup="dialog" aria-controls="pt-menu" aria-label="Меню управления"><span class="pt-long">Управление ▾</span><span class="pt-short" aria-hidden="true">☰</span></button>
   <dialog id="pt-menu" aria-labelledby="pt-management-title"><form method="dialog"><button class="fc-button pt-close" aria-label="Закрыть">×</button></form>
   <h2 id="pt-management-title">Управление</h2>
   <nav class="fc-management"  aria-label="Управление сервером">
 
     <div class="fc-management-links">
-      <a href="/control/cascade"{% if request.path=='/control/cascade' %} aria-current="page"{% endif %}>Каскад</a>
+      <a href="/control/cascade" {{cascade_attrs()}}{% if request.path=='/control/cascade' %} aria-current="page"{% endif %}>{{cascade_label()}}</a>
       <a href="/control/backups"{% if request.path=='/control/backups' %} aria-current="page"{% endif %}>Резервные копии</a>
       <a id="up-link" href="/control/updates"{% if request.path=='/control/updates' %} aria-current="page"{% endif %}>Обновления</a>
       <a href="/control/migration"{% if request.path=='/control/migration' %} aria-current="page"{% endif %}>Перенос сервера</a>

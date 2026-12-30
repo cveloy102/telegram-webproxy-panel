@@ -3,7 +3,7 @@ PanelView.define('monitor',function({document,fetch,setInterval,MutationObserver
 const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
 const protocol=({'/control/telegram':'tg','/control/amnezia':'awg','/control/hysteria':'hy2','/control/qwdtt':'qwdtt'})[location.pathname]||'';
 const modal=$('#rm-modal'), dials=all('.rm-dial');
-let lastGood=0;
+let lastGood=0, receivedAt=performance.now();
 let snapshot=JSON.parse($('#rm-cluster').dataset.initial), full=false, exit=document.cookie.split('; ').includes('pt-monitor-role=exit'),
     fetching=false;
 const number=(n,d=1)=>Number.isFinite(n)?n.toLocaleString('ru-RU',{maximumFractionDigits:d}):'—';
@@ -66,20 +66,28 @@ function details(host){
 function display(){
  const {cascade,rtt,down}=snapshot, enabled=!!cascade?.enabled;
  if(cascade&&!enabled)exit=false;
- const stale=!snapshot.entry, unknown=!!cascade?.unknown, noExit=enabled&&!down&&!snapshot.exit;
- const host=exit?(down?null:snapshot.exit):snapshot.entry;
- const alert=$('#pt-alert'),blocked=enabled&&down;
+ const indicator=snapshot.cascade_indicator||{state:'unknown',text:'Состояние каскада неизвестно'};
+ const stale=!snapshot.entry||indicator.state==='stale', unknown=indicator.state==='unknown';
+ const noExit=indicator.state==='noexit', blocked=indicator.state==='down', noProbe=indicator.state==='noprobe';
+ const host=exit?(blocked?null:snapshot.exit):snapshot.entry;
+ const alert=$('#pt-alert');
  const age=lastGood?' Последние данные '+Math.floor((Date.now()-lastGood)/1000)+' с назад.':'';
- alert.hidden=!(blocked||stale||unknown||noExit);
- alert.textContent=blocked?'Туннель недоступен. Выход через каскад не подтверждён.'+age:stale?'Нет свежих данных мониторинга.'+age:unknown?'Состояние каскада неизвестно.':noExit?'Нет свежих данных с выхода. Обрыв туннеля не подтверждён.':'';
- document.documentElement.classList.toggle('pt-outage',!!blocked);
- const jump=$('.pt-cascade');
- jump.textContent=blocked?'Каскад · обрыв':(stale||unknown)?'Каскад · нет данных':noExit?'Каскад · нет данных с выхода':enabled?'Каскад ●':'Каскад';
- jump.classList.toggle('rm-bad',!!blocked);
+ alert.hidden=!(blocked||stale||unknown||noExit||noProbe);
+ alert.textContent=blocked?'Туннель недоступен. Выход через каскад не подтверждён.'+age:stale?'Нет свежих данных мониторинга.'+age:unknown?'Состояние каскада неизвестно.':noExit?'Нет свежих данных с выхода. Обрыв туннеля не подтверждён.':noProbe?'Нет свежего замера туннеля. Соединение не подтверждено.':'';
+ document.documentElement.classList.toggle('pt-outage',blocked);
+ // The real status is a separate LED. Keep the link label, geometry and
+ // focus stable when samples arrive (also for the management menu on mobile).
+ all('[data-cascade-state]').forEach(jump=>{
+  if(jump.dataset.cascadeState!==indicator.state)jump.dataset.cascadeState=indicator.state;
+  if(jump.title!==indicator.text){
+   jump.title=indicator.text;
+   jump.setAttribute('aria-label','Каскад: '+indicator.text);
+  }
+ });
  const title=exit?'ВЫХОД · '+cascade?.name:'ВХОД · RU';
  const summary=$('.rm-tunnel'),known=Number.isFinite(rtt)&&rtt>=0;
  summary.textContent=enabled?(down?'Обрыв':known?number(rtt,0)+' мс':'Нет замера'):unknown?'Нет данных':'Один сервер';
- summary.className='rm-tunnel '+(blocked?'rm-bad':unknown||!enabled||!known?'rm-muted':rtt>=150?'rm-warn':'rm-down');
+ summary.className='rm-tunnel '+(blocked?'rm-bad':unknown||!enabled?'rm-muted':indicator.state!=='healthy'||rtt>=150?'rm-warn':'rm-down');
  all('.rm-picker').forEach(p=>{
   p.hidden=!enabled&&!p.closest('.rm-top');
   for(const arrow of p.querySelectorAll('button'))arrow.disabled=!enabled;
@@ -89,7 +97,7 @@ function display(){
  all('.rm-link').forEach(el=>{
   const known=Number.isFinite(rtt)&&rtt>=0;
   el.hidden=!enabled;
-  el.className='rm-link '+(down?'rm-bad':!known?'rm-muted':rtt>=150?'rm-warn':'');
+  el.className='rm-link '+(blocked?'rm-bad':indicator.state!=='healthy'||rtt>=150?'rm-warn':'');
   el.innerHTML='● Туннель <b>'+(down?'Обрыв':known?number(rtt,0)+' мс':'—')+'</b>';
   el.title=down?'Три проверки подряд без ответа':known?'Задержка между входом и выходом':'Нет измерений';
  });
@@ -169,11 +177,18 @@ async function refresh(){
  try{
   const resp=await fetch('/control/api/monitor?protocol='+protocol,{signal:AbortSignal.timeout(7000)});
   if(!resp.ok)throw Error();
-  snapshot=await resp.json();full=true;if(snapshot.entry&&!snapshot.down&&(!snapshot.cascade?.enabled||snapshot.exit))lastGood=Date.now();
- }catch{snapshot={cascade:snapshot.cascade}}
+  snapshot=await resp.json();full=true;receivedAt=performance.now();
+  if(snapshot.entry&&['healthy','disabled'].includes(snapshot.cascade_indicator?.state))lastGood=Date.now();
+ }catch{snapshot={cascade:snapshot.cascade,cascade_indicator:{state:'stale',text:'Нет свежих данных мониторинга'}}}
  finally{fetching=false}
  if(alive()){display();userRates()}
 }
-document.addEventListener('visibilitychange',refresh);
+document.addEventListener('visibilitychange',()=>{
+ if(!document.hidden&&performance.now()-receivedAt>=16000){
+  snapshot={cascade:snapshot.cascade,cascade_indicator:{state:'stale',text:'Нет свежих данных мониторинга'}};
+  display();userRates();
+ }
+ void refresh()
+});
 display();refresh();setInterval(refresh,5000);
 });

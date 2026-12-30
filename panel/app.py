@@ -18,7 +18,7 @@ import time
 from urllib.parse import quote
 
 import qrcode
-from telemetry import Monitor
+from telemetry import Monitor, cascade_indicator
 from flask import Flask, abort, jsonify, redirect, render_template, request, session, g
 from migration_state import mutation, blocked, state as migration_state
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -102,7 +102,8 @@ def monitor_header():
         name=cascade.get('name')
         cascade={'enabled':cascade['enabled'],'name':name[:60] if isinstance(name,str) and name else 'Выход'}
     rtt=snapshot.get('rtt')
-    boot={'cascade':cascade, 'down':snapshot.get('down') is True, 'rtt':rtt if number(rtt) else None}
+    boot={'cascade':cascade, 'down':snapshot.get('down') is True, 'rtt':rtt if number(rtt) else None,
+          'cascade_indicator':cascade_indicator(snapshot)}
     if number(snapshot.get('time')):boot['time']=snapshot['time']
     for node in ('entry','exit'):
         host = snapshot.get(node)
@@ -112,7 +113,13 @@ def monitor_header():
             if any(value is not None for value in safe.values()):boot[node]=safe
     return boot
 
-app.jinja_env.globals['monitor_header'] = monitor_header
+def template_monitor_header():
+    # Header and navigation must agree on one sample in this HTML response.
+    if 'pt_header_boot' not in g:
+        g.pt_header_boot=monitor_header()
+    return g.pt_header_boot
+
+app.jinja_env.globals['monitor_header'] = template_monitor_header
 app.secret_key = CONFIG['session_key']
 app.config.update(SESSION_COOKIE_NAME='relay_owner', SESSION_COOKIE_SECURE=True,
                   SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict',
@@ -496,7 +503,8 @@ def logout():
 
 @app.get(PREFIX+'/api/monitor')
 def api_monitor():
-    return jsonify(monitoring.snapshot(request.args.get('protocol')))
+    snapshot=monitoring.snapshot(request.args.get('protocol'))
+    return jsonify({**snapshot,'cascade_indicator':cascade_indicator(snapshot)})
 
 @app.get(PREFIX+'/api/state')
 def api_state():
