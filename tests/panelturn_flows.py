@@ -2,10 +2,15 @@
 import re
 from playwright.sync_api import expect
 
-def profiles(pg,base):
+def profiles(pg,base,navigate=None):
+    def revisit(path):
+        if navigate:
+            navigate('hysteria' if path=='' else '')
+            navigate(path)
+        else: pg.reload()
     for path in ('','hysteria','amnezia','qwdtt'):
         name='Браузер-'+(path or 'telegram')
-        pg.goto(base+path)
+        navigate(path) if navigate else pg.goto(base+path)
         pg.click('#new')
         form=pg.locator('#dialog form').last
         form.locator('[name=name]').fill(name)
@@ -61,7 +66,7 @@ def profiles(pg,base):
         pg.locator('#dialog form [name=name]').locator('xpath=ancestor::form').locator('button').last.click()
         named=pg.locator('#users [data-user]').filter(has_text=name+' v2')
         expect(named).to_have_count(1)
-        pg.reload()
+        revisit(path)
         expect(named).to_have_attribute('data-user',uid)
         named.click()
         if path in ('amnezia','qwdtt'):
@@ -72,7 +77,7 @@ def profiles(pg,base):
             pg.fill('#deleteform [name=confirm_name]',name+' v2')
             pg.click('#deleteform button')
         expect(named).to_have_count(0)
-        pg.reload()
+        revisit(path)
         expect(pg.locator('#users [data-user]')).to_have_count(1)
         print('PASS: real profile CRUD '+(path or 'telegram'),flush=True)
 

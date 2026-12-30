@@ -19,7 +19,6 @@ def run(root,baseline):
         fixture.install(tmp,stack)
         from flask import request
         host=dict(cpu=12,cores=2,uptime=10000,ram=[100,200],disk=[400,1000],net=[1,2],history=[],services={})
-        import telemetry
         def sample(*_):
             return dict(time=time.time(),entry=host,exit=dict(host,cpu=34),cascade=dict(enabled=True,name='Fixture exit'),rtt=15,down=False,labels={},rates={})
         from unittest.mock import patch
@@ -84,6 +83,11 @@ def run(root,baseline):
                 docs0=sum(d=='document' for _,d in requests)
                 pg.locator('[data-tab=events]').click();pg.locator('[data-tab=keys]').click()
                 assert docs0==sum(d=='document' for _,d in requests)
+                # Create, rename, revisit and delete real fixture profiles without reloading.
+                from panelturn_flows import profiles
+                profiles(pg,base,navigate=change)
+                assert docs0==sum(d=='document' for _,d in requests)
+                change('hysteria')
                 for w in [1440,1200,1024,874,800,540,390,320]:
                     pg.set_viewport_size(dict(width=w,height=880))
                     geom=pg.evaluate("""() => {
@@ -95,6 +99,9 @@ def run(root,baseline):
                     assert geom[0] and geom[1]>0 and geom[2]>0,(w,geom)
                     if w>=1000:assert abs(geom[3])<=4,(w,geom)
                     print('geometry',w,geom)
+                    if os.environ.get('PANELTURN_SCREENSHOT_DIR') and w in (1440,390):
+                        out=Path(os.environ['PANELTURN_SCREENSHOT_DIR']);out.mkdir(parents=True,exist_ok=True)
+                        pg.locator('.fc-header').screenshot(path=str(out/f'header-{w}.png'))
                 pg.reload();expect(pg.locator('.fc-protocol[aria-current]')).to_have_attribute('href','/control/hysteria')
                 ctx.clear_cookies();pg.locator('a.fc-protocol[href="/control/amnezia"]').evaluate('e=>e.click()')
                 expect(pg.locator('[name=password]')).to_be_visible()

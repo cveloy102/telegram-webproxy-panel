@@ -330,3 +330,19 @@ dialog::backdrop{background:var(--backdrop)}
 @media(max-width:1000px){#fsociety-preview .fc .rm-dial svg{width:28px}}
 @media(max-width:580px){#fsociety-preview .fc .rm-dial svg{width:22px}#fsociety-preview .fc .rm-dial b{font-size:12px}}
 @media(max-width:360px){#fsociety-preview .fc .rm-dial svg{display:none}}
+
+@media(max-width:520px){
+ /* On phones the label and the next-node chevron form a single 44px switch.
+    Two hosts can cycle with one control; the dialog keeps both arrows. */
+ #fsociety-preview .fc #rm-cluster{flex-wrap:nowrap;gap:7px}
+ #fsociety-preview .fc .rm-top .rm-picker{display:grid;grid-template-columns:minmax(0,max-content)}
+ #fsociety-preview .fc .rm-top .rm-picker>button:first-child{display:none}
+ #fsociety-preview .fc .rm-top .rm-node,#fsociety-preview .fc .rm-top button:last-child{grid-area:1/1}
+ #fsociety-preview .fc .rm-top .rm-node{position:relative;z-index:1;pointer-events:none;display:grid;justify-items:start;gap:1px;text-align:left;max-width:81px;box-sizing:border-box;padding:2px 15px 2px 4px;line-height:1.15}
+ #fsociety-preview .fc .rm-top strong{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+ #fsociety-preview .fc .rm-top button:last-child{width:100%;min-width:52px;min-height:44px;text-align:right;padding:0 3px;border:1px solid var(--divider)}
+ #fsociety-preview .fc .rm-tunnel::before{content:none}
+ #fsociety-preview .fc #rm-open{flex:1 1 0;min-width:0;gap:4px}
+ #fsociety-preview .fc .rm-net{padding-left:4px}
+ #fsociety-preview .fc .rm-net>span{display:grid;grid-auto-flow:row}
+}

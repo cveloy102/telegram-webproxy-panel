@@ -110,8 +110,9 @@
    const a=e.target.closest?.('a.fc-protocol[href]');
    if(!a||e.defaultPrevented||e.button!==0||e.ctrlKey||e.shiftKey||e.metaKey||e.altKey||a.target||a.hasAttribute('download'))return;
    const url=new URL(a.href);
-   if(url.origin!==location.origin||url.search||url.hash||!routes.has(url.pathname)||!routes.has(active)||!currentRoot()?.querySelector('.fc-protocol')||scope.writes)return;
+   if(url.origin!==location.origin||url.search||url.hash||!routes.has(url.pathname)||!routes.has(active)||!currentRoot()?.querySelector('.fc-protocol'))return;
    e.preventDefault();
+   if(scope.writes)return; // Don't tear down a screen while a write is pending.
    if(url.pathname!==active)void go(url);
    else{++seq;inflight?.abort();currentRoot()?.querySelector('.fc-navigation')?.removeAttribute('aria-busy')}
   });
