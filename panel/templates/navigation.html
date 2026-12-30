@@ -17,7 +17,7 @@
   <nav class="fc-management"  aria-label="Управление сервером">
 
     <div class="fc-management-links">
-      <a href="/control/cascade" {{cascade_attrs()}}{% if request.path=='/control/cascade' %} aria-current="page"{% endif %}>{{cascade_label()}}</a>
+      <a href="/control/cascade"{% if request.path=='/control/cascade' %} aria-current="page"{% endif %} {{cascade_attrs()}}>{{cascade_label()}}</a>
       <a href="/control/backups"{% if request.path=='/control/backups' %} aria-current="page"{% endif %}>Резервные копии</a>
       <a id="up-link" href="/control/updates"{% if request.path=='/control/updates' %} aria-current="page"{% endif %}>Обновления</a>
       <a href="/control/migration"{% if request.path=='/control/migration' %} aria-current="page"{% endif %}>Перенос сервера</a>
