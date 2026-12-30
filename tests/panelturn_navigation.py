@@ -227,6 +227,8 @@ def run(root,baseline):
                 delay_artwork[0]=True
                 visual_artwork(pg,base,app,requests,slow_artwork)
                 delay_artwork[0]=False
+                from panelturn_resilience import resilience
+                resilience(pg,base,app,requests)
                 # Outgoing screen really unmounts. No previous pollers or names survive.
                 change('hysteria');change('amnezia');end=len(requests);pg.wait_for_timeout(5400)
                 assert not any('/hy2/state' in p for p,d in requests[end:]),requests[end:]

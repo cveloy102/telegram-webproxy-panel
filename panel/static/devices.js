@@ -1,5 +1,5 @@
 'use strict';
-PanelView.define('devices',function({document,fetch,MutationObserver,setTimeout,setInterval,artwork,retainArtwork}){
+PanelView.define('devices',function({document,fetch,MutationObserver,IntersectionObserver,setTimeout,setInterval,artwork,retainArtwork,alive,hold}){
 
  const $=s=>document.querySelector(s);
  const protocol=({'/control/telegram':'tg','/control/amnezia':'awg','/control/hysteria':'hy2','/control/qwdtt':'qwdtt'})[location.pathname];
@@ -37,16 +37,34 @@ PanelView.define('devices',function({document,fetch,MutationObserver,setTimeout,
   el.className='pt-image';el.dataset.ptArtwork=id;el.alt='';
   if(!el.complete||!el.naturalWidth){
    el.dataset.ptPending='true';
-   item.ready.then(decoded=>{el.src=decoded.src;return el.decode()}).then(()=>delete el.dataset.ptPending)
+   item.ready.then(decoded=>{if(!alive())throw Error('Left screen');el.src=decoded.src;return el.decode()})
+     .then(()=>{if(alive())delete el.dataset.ptPending})
      .catch(()=>{el.hidden=true;el.removeAttribute('src');el.parentElement?.setAttribute('title','Иконка недоступна')});
   }
   return el
+ }
+ // Library-only lazy tiles: never download a whole off-screen stock/private
+ // catalogue at dialog open. The visible profile card still uses image().
+ const galleryPending=new WeakMap();
+ const galleryObserver=IntersectionObserver?new IntersectionObserver(entries=>{
+   for(const e of entries)if(e.isIntersecting&&e.target.isConnected&&pack.open){
+     galleryObserver.unobserve(e.target);const id=galleryPending.get(e.target);
+     if(id) e.target.replaceWith(image(id));
+   }
+ },{root:pack,rootMargin:'100px'}):null;
+ function galleryImage(id){
+   if(!galleryObserver)return image(id);
+   const el=make('img','pt-image');el.dataset.ptArtwork=id;el.dataset.ptPending='true';el.alt='';
+   galleryPending.set(el,id);galleryObserver.observe(el);return el;
  }
  async function request(path='',body=null,type='application/json'){
   const opts={signal:AbortSignal.timeout(20000),cache:'no-store'};
   if(body)Object.assign(opts,{method:'POST',headers:{'X-CSRF-Token':csrf,'Content-Type':type},body});
   let response;
-  try{response=await fetch(url+path,opts)}catch{throw Error('Нет ответа сервера. Проверьте подключение и повторите.')}
+  try{response=await fetch(url+path,opts)}catch(e){
+   if(e?.message==='Сессия истекла')throw Object.assign(e,{status:401});
+   throw Error('Нет ответа сервера. Проверьте подключение и повторите.')
+  }
   const data=await response.json().catch(()=>null);
   if(!response.ok)throw Object.assign(Error(data?.error||(response.status===413?'Файл больше 2 МиБ':'Не удалось выполнить запрос')), {status:response.status});
   if(!data)throw Error('Некорректный ответ сервера');
@@ -58,6 +76,17 @@ PanelView.define('devices',function({document,fetch,MutationObserver,setTimeout,
   if(!Array.isArray(data.icons)||!data.devices)throw Error('Не удалось получить библиотеку');
   retainArtwork(new Set(data.icons.filter(i=>!i.stock).map(i=>i.id)));
   catalogue=data;decorate();return true
+ }
+ async function readback(){
+   for(let attempt=0;attempt<2;attempt++){
+     try{if(await refresh())return;throw Error('Данные библиотеки изменились')}
+     catch(e){
+       if(!alive()||attempt===1||e.status&&e.status<500)throw e;
+       // The POST was accepted (or upload completed). Retry **only** the GET.
+       await new Promise(resolve=>globalThis.setTimeout(resolve,180));
+       if(!alive())throw Error('Left screen');
+     }
+   }
  }
  function decorate(){
   if(!users||!protocol||(!catalogue&&!catalogueFailed))return;
@@ -107,6 +136,7 @@ PanelView.define('devices',function({document,fetch,MutationObserver,setTimeout,
  }
  pack.oncancel=e=>{if(busy)e.preventDefault()};
  pack.addEventListener('close',()=>{
+  galleryObserver?.disconnect();
   const origin=opener;opener=null;
   if(!origin||!keyboard||pack.open)return;
   // A library launched from the closed management menu returns to its visible
@@ -120,6 +150,7 @@ PanelView.define('devices',function({document,fetch,MutationObserver,setTimeout,
      origin.profile&&active?.classList.contains('pt-detail-close'))button.focus({preventScroll:true})
  });
  function grid(){
+  galleryObserver?.disconnect();
   const list=$('#pt-grid');list.replaceChildren();
   const q=$('#pt-search').value.toLowerCase().trim();
   const filter=$('#pt-kind').value;
@@ -127,7 +158,7 @@ PanelView.define('devices',function({document,fetch,MutationObserver,setTimeout,
   if(target&&!q)items.unshift({id:'',name:'По умолчанию · RJ-45',stock:true});
   for(const item of items){
    const cell=make('div','pt-cell'),b=make(target?'button':'div','pt-tile');
-   b.append(image(item.id||defaultIcon));
+   b.append(galleryImage(item.id||defaultIcon));
    b.append(make('span','',item.name));cell.append(b);
    if(target){
     b.setAttribute('aria-pressed',String(item.id===pick));
@@ -159,19 +190,19 @@ PanelView.define('devices',function({document,fetch,MutationObserver,setTimeout,
  }
  async function commit(payload){
   if(busy)return;
-  setBusy(true);error.textContent='Сохранение…';
+  const release=hold();setBusy(true);error.textContent='Сохранение…';
   let written=false;
   try{
    const result=await request('',JSON.stringify(payload));
    if(!result.ok)throw Error('Сервер не подтвердил операцию');
-   written=true;await refresh();sync();
+   written=true;await readback();sync();
    if(target)pack.close();else error.textContent='Удалено'
   }catch(e){
    if(e.status===409){
     try{await refresh();sync()}catch{error.textContent='Конфликт. Откройте библиотеку заново.';return}
    }
    error.textContent=written?'Запись принята, но не удалось перечитать результат. Откройте карточку заново.':e.message
-  }finally{setBusy(false)}
+  }finally{setBusy(false);release()}
  }
  save.onclick=()=>{
   const old=catalogue.devices[target],patch={};
@@ -189,7 +220,7 @@ PanelView.define('devices',function({document,fetch,MutationObserver,setTimeout,
  upload.onclick=()=>files.click();
  async function add(batch){
   if(busy||!batch.length)return;
-  setBusy(true);const errors=[];let last;
+  const release=hold();setBusy(true);const errors=[];let last;
   try{
    for(const f of batch){
     error.textContent='Загрузка '+f.name;
@@ -200,11 +231,11 @@ PanelView.define('devices',function({document,fetch,MutationObserver,setTimeout,
      last=result.id
     }catch(e){errors.push(f.name+' — '+e.message)}
    }
-   await refresh();
+   await readback();
    if(last&&target)pick=last;
    $('#pt-search').value=$('#pt-kind').value='';grid();
    error.textContent=errors.join(' · ')||'Библиотека обновлена'
-  }catch(e){error.textContent=e.message}finally{files.value='';setBusy(false)}
+  }catch(e){error.textContent=e.message}finally{files.value='';setBusy(false);release()}
  }
  files.onchange=()=>add([...files.files]);
  pack.ondragover=e=>e.preventDefault();

@@ -65,6 +65,50 @@
    return item
  }
 
+ class RouteUnavailable extends Error {}
+ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ function deadline(parent,ms){
+   const controller=new AbortController(),abort=()=>controller.abort(parent.reason);
+   parent.addEventListener('abort',abort,{once:true});if(parent.aborted)abort();
+   const timer=setTimeout(()=>controller.abort(new DOMException('Read timed out','TimeoutError')),ms);
+   return {signal:controller.signal,close(){clearTimeout(timer);parent.removeEventListener('abort',abort)}};
+ }
+ async function freshPage(url,ctrl){
+   for(let attempt=0;attempt<2;attempt++){
+     const bounded=deadline(ctrl.signal,4000);
+     try{
+       const r=await window.fetch(url,{headers:{Accept:'text/html'},cache:'no-store',credentials:'same-origin',signal:bounded.signal});
+       if(r.redirected||r.status<500){
+         // A redirect or unexpected auth/build response must follow the
+         // native server route. Never reuse or fabricate owner content.
+         const html=r.ok&&r.url===url.href&&r.headers.get('Content-Type')?.includes('text/html')?await r.text():null;
+         return {r,html};
+       }
+       if(![500,502,503,504].includes(r.status))return {r,html:null};
+     }catch(e){
+       if(ctrl.signal.aborted)throw e;
+       if(!(e instanceof TypeError)&&e.name!=='TimeoutError'&&!bounded.signal.aborted)throw e;
+     }finally{bounded.close()}
+     if(attempt===0)await pause(180);
+     if(ctrl.signal.aborted)throw new DOMException('Left screen','AbortError');
+   }
+   throw new RouteUnavailable('Fresh page unavailable');
+ }
+ async function retryAsset(key,css,ctrl){
+   for(let attempt=0;attempt<2;attempt++){
+     try{return await load(key,css)}catch(e){
+       if(ctrl.signal.aborted)throw e;
+       if(attempt===0)await pause(180);
+     }
+   }
+   throw new RouteUnavailable('Page asset unavailable');
+ }
+ function routeNotice(root){
+   root.querySelector('.pt-nav-retry')?.remove();
+   const note=document.createElement('p');note.className='pt-nav-retry';note.setAttribute('role','status');
+   note.textContent='Не удалось открыть раздел. Текущая страница сохранена. Попробуйте ещё раз.';
+   root.append(note);scope.setTimeout(()=>note.remove(),8000);
+ }
  let scope, active=location.pathname, seq=0, inflight;
  let navIndex=0;
  const historyKey='panelturn-route-index';
@@ -97,6 +141,7 @@
    setInterval(fn,ms){if(stop.signal.aborted)return;const id=window.setInterval(fn,ms);intervals.add(id);return id},
    setTimeout(fn,ms){if(stop.signal.aborted)return;const id=window.setTimeout(()=>{timers.delete(id);fn()},ms);timers.add(id);return id},
    MutationObserver:class extends MutationObserver{constructor(fn){super(fn);observers.push(this)}},
+   IntersectionObserver:typeof window.IntersectionObserver==='function'?class extends window.IntersectionObserver{constructor(fn,opts){super(fn,opts);observers.push(this)}}:null,
    matchMedia(query){const m=window.matchMedia(query);return {get matches(){return m.matches},
       addEventListener:(...args)=>listen(m,...args)}},
    fetch:(input,options={})=>{
@@ -141,7 +186,10 @@
   const el=document.createElement(css?'link':'script');
   if(css){el.rel='stylesheet';el.href=url;el.media='not all'}else{el.src=url;el.async=true}
   const job=new Promise((ok,fail)=>{
-   el.onload=()=>ok();el.onerror=()=>{el.remove();loads.delete(url);fail(Error('asset'))};
+   let settled=false;
+   const failed=()=>{if(settled)return;settled=true;clearTimeout(timer);el.remove();loads.delete(url);fail(Error('asset'))};
+   const timer=setTimeout(failed,4000);
+   el.onload=()=>{if(settled)return;settled=true;clearTimeout(timer);ok()};el.onerror=failed;
    if(css){const terminal=document.querySelector('link[href$="/terminal.css"]');document.head.insertBefore(el,terminal)}
    else document.head.append(el);
   });
@@ -217,17 +265,17 @@
   const root=currentRoot(), key=routes.get(url.pathname);
   const native=()=>pop?location.replace(url):location.assign(url);
   if(!root||!key||!routes.has(active)||!root.querySelector('.fc-protocol')){native();return}
-  clearPending();root.querySelector('#pt-menu[open]')?.close();
+  clearPending();root.querySelector('.pt-nav-retry')?.remove();root.querySelector('#pt-menu[open]')?.close();
   const sourceScope=scope, originalReason=scope.leaveReason(), editEpoch=scope.edits,previousRevision=scope.revision;
   root.querySelector('.fc-navigation')?.setAttribute('aria-busy','true');
   root.querySelector('.fc-protocol[href="'+url.pathname+'"]')?.classList.add('pt-pending');
   try{
-   const [r]=await Promise.all([
-    window.fetch(url,{headers:{Accept:'text/html'},cache:'no-store',credentials:'same-origin',signal:ctrl.signal}),
-    load(key), ...(routeStyle.has(key)?[load(routeStyle.get(key),true)]:[])
+   const [{r,html}]=await Promise.all([
+    freshPage(url,ctrl),retryAsset(key,false,ctrl),
+    ...(routeStyle.has(key)?[retryAsset(routeStyle.get(key),true,ctrl)]:[])
    ]);
-   if(!r.ok||r.url!==url.href||!r.headers.get('Content-Type')?.includes('text/html'))throw Error('fresh page required');
-   const next=new DOMParser().parseFromString(await r.text(),'text/html'), incoming=next.querySelector('#fsociety-preview>.fc');
+   if(!r.ok||r.url!==url.href||!html)throw Error('fresh page required');
+   const next=new DOMParser().parseFromString(html,'text/html'), incoming=next.querySelector('#fsociety-preview>.fc');
    const csrf=next.querySelector('meta[name=csrf]')?.content;
    if(!incoming?.querySelector('#rm-cluster')||!csrf||csrf!==document.querySelector('meta[name=csrf]')?.content||
       next.querySelector('meta[name=pt-build]')?.content!==build||!definitions.has(key))throw Error('owner or revision changed');
@@ -266,9 +314,11 @@
    window.scrollTo(0,0);
   }catch(e){if(id===seq&&!ctrl.signal.aborted){
    ctrl.abort();
+   if(e?.message==='Сессия истекла')return; // terminal.js already selected the safe login URL.
    // A slow failing read must not discard edits or in-flight writes.
-   if(scope===sourceScope&&(scope.writes||scope.holds||scope.revision!==previousRevision||scope.edits!==editEpoch)){
+   if(scope===sourceScope&&(e instanceof RouteUnavailable||scope.writes||scope.holds||scope.revision!==previousRevision||scope.edits!==editEpoch)){
     if(pop)restoreHistory(targetIndex);
+    if(e instanceof RouteUnavailable)routeNotice(root);
    }else native();
   }}
   finally{if(id===seq){inflight=null;clearPending()}}
