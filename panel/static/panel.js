@@ -6,7 +6,8 @@ const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>'
 const bytes=n=>{if(n===0)return '0 Б';if(!n)return '—';const u=['Б','КБ','МБ','ГБ','ТБ'];const i=Math.min(4,Math.floor(Math.log(n)/Math.log(1024)));return (n/1024**i).toLocaleString('ru-RU',{maximumFractionDigits:i>0?2:0})+' '+u[i]};
 const date=t=>t?new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date(t*1000)):'Ещё не подключался';
 function message(t,error=false){q('#message').textContent=t;q('#message').classList.toggle('fc-error',error);}
-async function api(path,data){const opts={credentials:'same-origin',cache:'no-store'};if(data){opts.method='POST';opts.headers={'Content-Type':'application/json','X-CSRF-Token':csrf};opts.body=JSON.stringify(data)}const r=await fetch('/control/api/'+path,opts);if(r.status===401){location.assign('/control/');throw Error('Войди снова.')}let value;try{value=await r.json()}catch{throw Error('Сервер не ответил. Попробуй ещё раз.')}if(!r.ok)throw Error(value.error||'Действие не выполнено.');return value;}
+let stateUnavailable=false;
+async function api(path,data){if(data&&stateUnavailable)throw Error('Нет свежих данных. Дождись восстановления связи.');const opts={credentials:'same-origin',cache:'no-store'};if(!data)opts.signal=globalThis.AbortSignal?.timeout?.(15000);if(data){opts.method='POST';opts.headers={'Content-Type':'application/json','X-CSRF-Token':csrf};opts.body=JSON.stringify(data)}const r=await fetch('/control/api/'+path,opts);if(r.status===401){location.assign('/control/');throw Error('Войди снова.')}let value;try{value=await r.json()}catch{throw Error('Сервер не ответил. Попробуй ещё раз.')}if(!r.ok)throw Error(value.error||'Действие не выполнено.');return value;}
 function status(u){if(!u.enabled)return '× Приостановлен';if(state.paused)return '× Прокси на паузе';if(!state.telemetry_ok)return '? Статус неизвестен';return u.online?'● Онлайн':'○ Офлайн';}
 function render(){
 q('#loading').hidden=true;q('#count').textContent=String(state.users.length).padStart(2,'0');q('#alertcount').textContent=state.alerts.length||'';q('#online').textContent=state.telemetry_ok?state.users.filter(u=>u.online).length+' / '+state.users.length:'—';q('#traffic').textContent=bytes(state.users.reduce((n,u)=>n+u.today_up+u.today_down,0));q('#warnings').textContent=state.alerts.length;q('#updated').textContent='Обновлено '+date(state.updated);q('#started').textContent=state.started?'Учёт с '+date(state.started)+' · местное время':'Ожидаю первые данные учёта';
@@ -22,10 +23,16 @@ const events=[...state.activity_events.map(e=>({...e,text:e.text})),...state.eve
 q('#events').innerHTML=events.map(e=>`<div class="fc-event"><time>${date(e.time)}</time><div><strong class="${e.kind==='networks'||e.kind==='traffic'?'fc-risk':''}">${escape(e.text)}</strong>${e.profile?`<div class="fc-actions fc-event-actions"><button class="fc-button" data-investigate="${escape(e.profile)}">Открыть ключ</button>${!e.ack&&['networks','traffic'].includes(e.kind)?`<button class="fc-button" data-ack="${e.id}">Проверил</button>`:''}</div>`:''}</div></div>`).join('')||'<p class="fc-muted">Пока нет событий.</p>';
 if(tab!=='rules'){for(const k of ['networks','minutes','traffic_gb'])q('#settings').elements[k].value=state.settings[k];}
 }
-async function refresh(){if(busy)return;try{state=await api('state');render()}catch(e){message(e.message,true);q('#loading').hidden=true;}}
+async function refresh(){
+ if(busy)return;
+ try{const next=await api('state');stateUnavailable=false;state=next;render();}
+ catch(e){stateUnavailable=true;if(state){state.telemetry_ok=false;state.users.forEach(u=>u.online=false);render();}
+ q('#new').disabled=true;q('#global').disabled=true;q('#loading').hidden=true;
+ message('Нет свежих данных: '+e.message,true);}
+}
 function show(body){q('#dialogbody').innerHTML=body;q('#dialog').showModal();}
 function switchTab(t){tab=t;document.querySelectorAll('[data-page]').forEach(p=>p.hidden=p.dataset.page!==t);document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===t)));if(t==='rules'&&state)for(const k of ['networks','minutes','traffic_gb'])q('#settings').elements[k].value=state.settings[k];}
-async function action(payload){if(payload.op==='delete')selected=null;busy=true;q('#dialog').close();render();message(payload.op==='rename'?'Сохраняю имя…':'Применяю настройки. Клиенты переподключатся…');try{await api('action',payload);if(payload.op==='create'){const previous=new Set(state.users.map(u=>u.id));state=await api('state');selected=state.users.find(u=>!previous.has(u.id))?.id||selected;}message('Готово.')}catch(e){message(e.message,true)}finally{busy=false;await refresh();}}
+async function action(payload){if(busy||stateUnavailable)return;if(payload.op==='delete')selected=null;busy=true;q('#dialog').close();render();message(payload.op==='rename'?'Сохраняю имя…':'Применяю настройки. Клиенты переподключатся…');try{await api('action',payload);if(payload.op==='create'){const previous=new Set(state.users.map(u=>u.id));state=await api('state');selected=state.users.find(u=>!previous.has(u.id))?.id||selected;}message('Готово.')}catch(e){message(e.message,true)}finally{busy=false;await refresh();}}
 function confirmAction(title,text,payload){show(`<h3>${escape(title)}</h3><p>${escape(text)}</p><p class="fc-muted">Изменение перезапустит релей и backend. Остальные клиенты кратко переподключатся с прежними ключами.</p><button class="fc-button fc-primary" id="confirm">Подтвердить</button>`);q('#confirm').onclick=()=>action(payload);}
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
 if(d.tab)switchTab(d.tab);

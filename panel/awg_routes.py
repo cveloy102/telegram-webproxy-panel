@@ -21,7 +21,7 @@ def helper(payload):
     return result['data']
 
 
-def register(app,authorized,csrf):
+def register(app,authorized,csrf,profile_deleted=None):
     @app.get('/control/amnezia')
     def awg_home():
         if not authorized():return redirect('/control/')
@@ -36,7 +36,11 @@ def register(app,authorized,csrf):
     def awg_action():
         p=request.get_json(silent=True)
         if not isinstance(p,dict) or p.get('op') not in ('create','rename','toggle','rotate','speed','limits','delete','global','routing','geo_update','geo_rollback','route_check'):abort(400)
-        try:return jsonify(helper(p))
+        try:
+            result=helper(p)
+            if profile_deleted and p.get('op')=='delete':
+                profile_deleted('awg',p.get('id'))
+            return jsonify(result)
         except (OSError,ValueError) as e:return jsonify(error=str(e)),400
 
     @app.post('/control/api/awg/key')

@@ -31,7 +31,7 @@ def helper(payload):
     return result['data']
 
 
-def register(app,authorized,csrf):
+def register(app,authorized,csrf,profile_deleted=None):
     app.jinja_env.globals['qwdtt_installed']=installed
 
     @app.get('/control/qwdtt')
@@ -48,7 +48,11 @@ def register(app,authorized,csrf):
     def qwdtt_action():
         payload=request.get_json(silent=True)
         if not isinstance(payload,dict) or payload.get('op') not in ACTIONS:abort(400)
-        try:return jsonify(helper(payload))
+        try:
+            result=helper(payload)
+            if profile_deleted and payload.get('op')=='delete':
+                profile_deleted('qwdtt',payload.get('id'))
+            return jsonify(result)
         except (OSError,ValueError) as e:return jsonify(error=str(e)),400
 
     @app.post('/control/api/qwdtt/key')

@@ -151,3 +151,21 @@ def register_icons(app, db, changed):
                              (key,device,icon,secrets.token_hex(16)))
         changed()
         return jsonify(ok=True)
+
+    def profile_deleted(protocol, profile_id):
+        # The caller invokes this only *after* a successful controller reply,
+        # never from a generic POST hook or an optimistic browser update.
+        if protocol not in ('tg','hy2','awg','qwdtt') or not isinstance(profile_id,str):
+            return
+        try:
+            with closing(db()) as conn, conn:
+                removed=conn.execute('DELETE FROM pt_devices WHERE profile=?',
+                                     (protocol+':'+profile_id,)).rowcount
+        except sqlite3.Error:
+            # The protocol controller already committed. Retrying that destructive
+            # operation would be misleading; leave the last metadata intact.
+            app.logger.exception('Profile removed; its local device metadata could not be retired')
+            return
+        if removed:
+            changed()
+    return profile_deleted

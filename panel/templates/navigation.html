@@ -8,10 +8,11 @@
     </div>
   </nav>
   <a class="fc-button pt-cascade" href="/control/cascade">Каскад</a>
-  <button class="fc-button pt-menu" type="button" aria-haspopup="dialog">Управление ▾</button>
-  <dialog id="pt-menu" aria-label="Управление"><form method="dialog"><button class="fc-button pt-close" aria-label="Закрыть">×</button></form>
+  <button class="fc-button pt-menu" type="button" aria-haspopup="dialog" aria-controls="pt-menu" aria-label="Меню управления"><span class="pt-long">Управление ▾</span><span class="pt-short" aria-hidden="true">☰</span></button>
+  <dialog id="pt-menu" aria-labelledby="pt-management-title"><form method="dialog"><button class="fc-button pt-close" aria-label="Закрыть">×</button></form>
+  <h2 id="pt-management-title">Управление</h2>
   <nav class="fc-management"  aria-label="Управление сервером">
-    <span class="fc-label fc-nav-label">Управление</span>
+
     <div class="fc-management-links">
       <a href="/control/cascade"{% if request.path=='/control/cascade' %} aria-current="page"{% endif %}>Каскад</a>
       <a href="/control/backups"{% if request.path=='/control/backups' %} aria-current="page"{% endif %}>Резервные копии</a>
@@ -36,6 +37,7 @@
  <select id="pt-kind" aria-label="Источник иконок"><option value="">Все иконки</option><option value="custom">Мои загрузки</option><option value="stock">Встроенные</option></select><div id="pt-grid"></div><div class="pt-foot"><div id="pt-error" role="status"></div><button id="pt-save" class="fc-button fc-primary">Применить</button></div>
 </dialog>
 <script defer src="/control/static/devices.js"></script>
+<script defer src="/control/static/presentation.js"></script>
 <div id="pt-alert" role="status" hidden></div>
 <link rel="stylesheet" href="/control/static/updates.css">
 <script defer src="/control/static/updates.js"></script>

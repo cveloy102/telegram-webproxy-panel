@@ -3,6 +3,7 @@ import datetime as dt
 import hashlib
 import json
 import logging
+import re
 import os
 from pathlib import Path
 import shutil
@@ -11,7 +12,9 @@ import sys
 import tempfile
 import threading
 import time
-from unittest.mock import patch
+from contextlib import ExitStack
+import panelturn_fixture as fixture
+from panelturn_flows import profiles, workflows
 
 from playwright.sync_api import sync_playwright, expect
 from werkzeug.serving import make_server
@@ -20,13 +23,16 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'panel'))
 
 
-def run(tmp):
-    os.environ.update(RELAY_TEST='1',RELAY_DATA=str(tmp),RELAY_USAGE=str(tmp/'usage'),
-                      RELAY_MIGRATION_DATA=str(tmp/'migration'),RELAY_BUFER_ADDRESS='',
-                      RELAY_BACKUP_SOCKET=str(tmp/'offline'))
+def run(tmp, stack):
+    fixture.configure(tmp)
     (tmp/'auth.json').write_text(json.dumps(dict(host='localhost',session_key=os.urandom(24).hex(),
         setup_hash=hashlib.sha256(b'local-setup').hexdigest(),setup_expires=time.time()+3600)))
-    import app, awg_routes, awg_control
+    import backup_notify
+    from unittest.mock import patch
+    # icon routes capture this callback at module import time.
+    stack.enter_context(patch.object(backup_notify,'changed',lambda *a:None))
+    import app
+    st=fixture.install(tmp,stack)
     cert,key=tmp/'cert.pem',tmp/'key.pem'
     openssl=shutil.which('openssl') or 'C:/Program Files/Git/usr/bin/openssl.exe'
     subprocess.run([openssl,'req','-x509','-newkey','rsa:2048','-nodes','-days','1',
@@ -35,26 +41,29 @@ def run(tmp):
     srv=make_server('127.0.0.1',0,app.app,threaded=True,ssl_context=(str(cert),str(key)))
     app.HOST='127.0.0.1:'+str(srv.server_port)
     base='https://'+app.HOST+'/control/'
-    app.app.jinja_env.globals.update(qwdtt_installed=lambda:True,svalka_installed=lambda:True,buferturn_installed=lambda:True)
-    def helper(req):
-        if req['op']=='updates.status':
-            return dict(current='0.8.0',job={},history=[],available=False,checked=int(time.time()))
-        return dict(paused=False,users=[dict(id='default',name='Тест',enabled=True,group='Личное',suffix='DEMO')],events=[])
-    app.helper=helper
-    import base64
-    with patch.object(awg_control,'key',lambda:base64.b64encode(os.urandom(32)).decode()),patch.object(awg_control,'public_key',lambda v:v):
-        ctl=awg_control.Controller(tmp/'awg',{'awg_domain':'vpn.example.org','awg_port':51820},test=True)
-        ctl.call(dict(op='create',name='Александр',group='Семья'))
-    awg_routes.helper=ctl.call
     threading.Thread(target=srv.serve_forever,daemon=True).start()
     try:
         with sync_playwright() as pw:
-            browser=pw.chromium.launch(channel='chrome',headless=True)
+            channel=os.getenv('PANELTURN_BROWSER','chrome')
+            browser=pw.chromium.launch(channel=channel or None,headless=True)
+            external=[]
             ctx=browser.new_context(ignore_https_errors=True)
             errors=[]
+            bad_http=[]
             def page(context):
+                def local(route):
+                    url=route.request.url
+                    if not url.startswith('https://'+app.HOST+'/'):
+                        external.append(url.split('?')[0]); return route.abort()
+                    return route.continue_()
+                context.route(re.compile(r'^https?://'),local)
                 pg=context.new_page()
                 pg.set_default_timeout(4500)
+                def record(r):
+                    if r.status>=400:
+                        key=(r.request.method,r.url.split('/control/')[-1].split('?')[0],r.status)
+                        bad_http.append(key)
+                pg.on('response',record)
                 pg.on('pageerror',lambda e: errors.append(str(e)))
                 pg.on('console',lambda msg:errors.append(msg.text) if 'Content Security Policy' in msg.text else None)
                 return pg
@@ -62,33 +71,38 @@ def run(tmp):
             pg.goto(base)
             pg.fill('[name=code]','local-setup')
             pg.fill('[name=password]','temporary-browser-only')
-            pg.click('form button[type=submit]')
+            pg.click('main form button')
             pg.fill('[name=otp]',app.otp(app.owner()['totp'],int(time.time())//30))
-            pg.click('form button[type=submit]')
+            pg.click('main form button')
             pg.goto(base)
             expect(pg.locator('#users .fc-user')).to_have_count(1)
+            profiles(pg,base)
             for zone in ('Asia/Omsk','America/Los_Angeles'):
                 c=browser.new_context(ignore_https_errors=True,timezone_id=zone,storage_state=ctx.storage_state())
                 a=page(c)
                 a.clock.set_fixed_time(dt.datetime(2026,12,30,20,30,tzinfo=dt.timezone.utc))
-                a.goto(base+'amnezia')
-                expect(a.locator('#users .fc-user')).to_have_count(1)
-                for date in ['2026-12-31','2027-01-01','']:
-                    a.click('[data-op=limits]')
-                    field=a.locator('#limits [name=expires]')
-                    assert field.get_attribute('min')=='2026-12-31'
-                    field.fill('2026-12-30')
-                    assert field.evaluate('el=>el.validity.rangeUnderflow')
-                    field.fill(date)
-                    a.locator('#limits [name=enforce]').set_checked(date=='2026-12-31')
-                    a.click('#limits button')
-                    expect(a.locator('#dialog')).not_to_be_visible()
-                    expect(a.locator('#detail')).to_contain_text('.'.join(reversed(date.split('-'))) if date else 'Без срока')
-                    a.reload()
-                    a.click('[data-op=limits]')
-                    expect(field).to_have_value(date)
-                    a.keyboard.press('Escape')
+                for path,trigger,frm,day,earlier,later in (
+                    ('amnezia','[data-op=limits]','#limits','2026-12-31','2026-12-30','2027-01-01'),
+                    ('hysteria','[data-limits]','#limitsform','2026-12-30','2026-12-29','2026-12-31')):
+                    a.goto(base+path)
+                    expect(a.locator('#users .fc-user')).to_have_count(1)
+                    for date in (day,later,''):
+                        a.click(trigger)
+                        field=a.locator(frm+' [name=expires]')
+                        assert field.get_attribute('min')==day,(path,zone,field.get_attribute('min'))
+                        field.fill(earlier)
+                        assert field.evaluate('el=>el.validity.rangeUnderflow')
+                        field.fill(date)
+                        a.locator(frm+' [name=enforce]').set_checked(date==day)
+                        a.click(frm+' button')
+                        expect(a.locator('#dialog')).not_to_be_visible()
+                        expect(a.locator('#detail')).to_contain_text('.'.join(reversed(date.split('-'))) if date else 'Без срока')
+                        a.reload()
+                        a.click(trigger)
+                        expect(field).to_have_value(date)
+                        a.keyboard.press('Escape')
                 c.close()
+            print('PASS: twelve expiry round-trips (2 protocols x 2 timezones x today/tomorrow/none)',flush=True)
             pg.goto(base+'amnezia')
             pg.click('.pt-assign')
             pg.click('#pt-grid button.pt-tile >> nth=1')
@@ -97,6 +111,19 @@ def run(tmp):
             expect(pg.locator('#users .pt-model')).to_have_text('Телефон')
             pg.reload()
             expect(pg.locator('#users .pt-model')).to_have_text('Телефон')
+            # Two real tabs open the same revision. Server must reject the stale writer.
+            other=page(browser.new_context(ignore_https_errors=True,storage_state=ctx.storage_state()))
+            other.goto(base+'amnezia');other.click('.pt-assign')
+            pg.click('.pt-assign')
+            expect(other.locator('#pt-device')).to_have_value('Телефон')
+            pg.fill('#pt-device','Tablet New');pg.click('#pt-save')
+            expect(pg.locator('#pt-pack')).to_be_hidden()
+            other.fill('#pt-device','Old Tab');other.click('#pt-save')
+            expect(other.locator('#pt-error')).not_to_be_empty()
+            expect(other.locator('#pt-device')).to_have_value('Tablet New')
+            expect(other.locator('#pt-pack')).to_be_visible()
+            other.context.close()
+            pg.reload();expect(pg.locator('#users .pt-model')).to_have_text('Tablet New')
             for width in (1360,390,320):
                 pg.set_viewport_size(dict(width=width,height=950))
                 for path in ('amnezia','','hysteria','qwdtt','backups','cascade','updates','migration','svalka','buferturn'):
@@ -104,22 +131,51 @@ def run(tmp):
                     pg.evaluate('document.fonts.ready')
                     expect(pg.locator('.pt-menu')).to_be_visible()
                     if path=='amnezia':
-                        expect(pg.locator('#users .pt-model')).to_have_text('Телефон')
+                        expect(pg.locator('#users .pt-model')).to_have_text('Tablet New')
                         if os.getenv('PT_SHOTS'):
                             pg.screenshot(path=str(Path(os.environ['PT_SHOTS'])/f'panel-{width}.png'))
                     assert pg.evaluate('document.documentElement.scrollWidth<=innerWidth'),(path,width)
                     pg.click('.pt-menu')
                     expect(pg.locator('#pt-menu')).to_be_visible()
+                    links=pg.locator('#pt-menu .fc-management-links a')
+                    assert list(zip(links.all_text_contents(),links.evaluate_all("a=>a.map(e=>e.getAttribute('href'))"))) == [(title,'/control/'+slug) for title,slug in [('Каскад','cascade'),('Резервные копии','backups'),('Обновления','updates'),('Перенос сервера','migration'),('СВАЛКА','svalka'),('BuferTURN','buferturn')]]
                     pg.keyboard.press('Escape')
+                    expect(pg.locator('.pt-menu')).to_be_focused()
                     pg.click('#rm-open')
                     pg.click('#pt-tabs button:last-child')
                     pg.keyboard.press('Escape')
+                    theme=pg.locator('html').get_attribute('data-theme')
                     pg.click('.pt-theme')
+                    expect(pg.locator('html')).to_have_attribute('data-theme','light' if theme=='dark' else 'dark')
+            print('PASS: ten real pages x 3 widths, menu label/link/focus, monitor modal, theme switch',flush=True)
+            pg.set_viewport_size(dict(width=1360,height=950))
+            for mode,label in [('stale','Нет свежих данных мониторинга'),('unknown','Состояние каскада неизвестно'),('noexit','Нет свежих данных с выхода'),('down','Туннель недоступен'),('disabled',''),('ok','')]:
+                st.sample(mode)
+                pg.goto(base)
+                if label: expect(pg.locator('#pt-alert')).to_contain_text(label)
+                else:
+                    expect(pg.locator('#rm-open')).to_have_attribute('aria-label',re.compile('Мониторинг'))
+                    expect(pg.locator('#pt-alert')).to_be_hidden()
+                assert pg.locator('html').evaluate("e=>e.classList.contains('pt-outage')")==(mode=='down')
+                if mode=='ok':
+                    pg.click('#rm-open')
+                    pg.locator('#rm-modal .rm-picker button').last.click()
+                    expect(pg.locator('#rm-modal .rm-picker strong')).to_contain_text('Fixture exit')
+                    expect(pg.locator('#rm-body')).to_contain_text('34%')
+                    pg.keyboard.press('Escape')
+            print('PASS: stale/no-exit/down/disabled/unknown/healthy sample, two-tab icon conflict',flush=True)
+            workflows(pg,base,st)
             pg.goto(base)
             ctx.clear_cookies()
             pg.evaluate("()=>{fetch('/control/api/monitor').catch(()=>{})}")
             expect(pg.locator('[name=password]')).to_be_visible()
             assert not errors,errors[:4]
+            assert not external,external
+            expected={('POST','api/device-icons',409),('POST','api/cascade/action',400),
+                      ('POST','api/updates',503),('POST','api/backup/action',400),
+                      ('POST','api/buferturn/invitations',503),('POST','api/svalka/action',503)}
+            assert expected.issubset(set(bad_http)),bad_http
+            assert not [k for k in bad_http if k not in expected and not (k[0]=='GET' and k[2]==401)],bad_http
             print('PASS: /control/ setup, TOTP, date round-trip, devices, ten pages, session expiry')
             browser.close()
     finally:
@@ -128,5 +184,5 @@ def run(tmp):
 
 
 if __name__=='__main__':
-    with tempfile.TemporaryDirectory() as work:
-        run(Path(work))
+    with tempfile.TemporaryDirectory() as work, ExitStack() as stack:
+        run(Path(work), stack)

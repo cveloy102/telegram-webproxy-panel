@@ -1,0 +1,38 @@
+name: PanelTURN browser and packaged assets
+
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  panelturn-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Materialize what Git actually packages
+        run: |
+          mkdir -p "$RUNNER_TEMP/pt-tree"
+          git archive "$GITHUB_SHA" | tar -xC "$RUNNER_TEMP/pt-tree"
+          mkdir -p "$RUNNER_TEMP/pt-v080"
+          git archive 9c0f66a9eab2fcf37f5d25d856abee4d2123ee84 | tar -xC "$RUNNER_TEMP/pt-v080"
+      - name: Install browser test dependencies (not application dependencies)
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -y install python3-venv python3-flask python3-qrcode python3-pil python3-yaml openssl
+          /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/pt-venv"
+          "$RUNNER_TEMP/pt-venv/bin/python" -m pip install 'playwright==1.65.2'
+          # This entry point explicitly launches the branded Chrome channel.
+          if ! command -v google-chrome >/dev/null; then
+            "$RUNNER_TEMP/pt-venv/bin/python" -m playwright install --with-deps chrome
+          fi
+          google-chrome --version
+      - name: Run production Flask templates over isolated loopback HTTPS
+        run: |
+          cd "$RUNNER_TEMP/pt-tree"
+          "$RUNNER_TEMP/pt-venv/bin/python" tests/test_panelturn_package.py
+          "$RUNNER_TEMP/pt-venv/bin/python" tests/panelturn_upgrade_owner.py "$RUNNER_TEMP/pt-v080" "$RUNNER_TEMP/pt-tree"
+          "$RUNNER_TEMP/pt-venv/bin/python" tests/browser_panelturn.py
+

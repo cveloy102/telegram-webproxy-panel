@@ -9,7 +9,8 @@ const date=t=>t?new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',y
 function status(u){if(!u.enabled)return 'Ⅱ Приостановлен';if(state.paused)return 'Ⅱ Всё на паузе';if(!u.allowed)return '× '+u.reason;if(u.routing_pending)return '↻ Применяется маршрут';if(u.routing==='ru_split'&&hasCascade()&&state.routing&&!state.routing.ready)return '× Нет исправной RU-базы';if(!state.telemetry_ok)return '? Нет свежих данных';return u.online?'● Онлайн':'○ Офлайн';}
 function graph(history){const days=[];for(let i=13;i>=0;i--){const day=new Date(Date.now()+6*3600000-i*86400000).toISOString().slice(0,10),r=history.find(x=>x.day===day);days.push({day,n:r?r.up+r.down:0});}const max=Math.max(1,...days.map(x=>x.n));return '<h4>// Трафик за 14 дней</h4><div class="hy-bars" role="img" aria-label="Трафик по дням">'+days.map(x=>`<div class="hy-bar hy-h${Math.max(1,Math.round(x.n/max*18))}" title="${x.day}: ${bytes(x.n)}"></div>`).join('')+`</div><div class="hy-legend"><span>${days[0].day}</span><span>${days[13].day}</span></div>`;}
 function message(s){$('#message').textContent=s;}
-async function api(path,p){const r=await fetch('/control/api/awg/'+path,{method:p?'POST':'GET',headers:p?{'Content-Type':'application/json','X-CSRF-Token':csrf}:{},body:p?JSON.stringify(p):undefined});let d;try{d=await r.json();}catch{throw Error('Служба временно недоступна');}if(!r.ok)throw Error(d.error||'Запрос не выполнен');return d;}
+let stateUnavailable=false;
+async function api(path,p){if(p&&stateUnavailable)throw Error('Нет свежих данных. Дождись восстановления связи.');const r=await fetch('/control/api/awg/'+path,{method:p?'POST':'GET',signal:p?undefined:globalThis.AbortSignal?.timeout?.(15000),headers:p?{'Content-Type':'application/json','X-CSRF-Token':csrf}:{},body:p?JSON.stringify(p):undefined});let d;try{d=await r.json();}catch{throw Error('Служба временно недоступна');}if(!r.ok)throw Error(d.error||'Запрос не выполнен');return d;}
 const hasCascade=()=>state?.routing?.cascade_configured===true;
 let exitName='', nextNameUpdate=0, pendingName=null;
 async function updateExitName(configured){
@@ -106,7 +107,7 @@ if(amnezia)$('#copy-vpn').onclick=async()=>{try{await navigator.clipboard.writeT
   }
 }
 }
-async function refresh(){try{const next=await api('state');await updateExitName(next.routing?.cascade_configured);if(selectNew){const previous=new Set(state?.users.map(u=>u.id)||[]);selected=next.users.find(u=>!previous.has(u.id))?.id||selected;selectNew=false;}state=next;render();}catch(e){message(e.message);if(state){state.telemetry_ok=false;state.users.forEach(u=>u.online=false);render();}$('#new').disabled=true;$('#global').disabled=true;$('#geo-update').disabled=true;$('#geo-rollback').disabled=true;}}
+async function refresh(){try{const next=await api('state');await updateExitName(next.routing?.cascade_configured);if(selectNew){const previous=new Set(state?.users.map(u=>u.id)||[]);selected=next.users.find(u=>!previous.has(u.id))?.id||selected;selectNew=false;}stateUnavailable=false;state=next;render();}catch(e){stateUnavailable=true;message(e.message);if(state){state.telemetry_ok=false;state.users.forEach(u=>u.online=false);render();}$('#new').disabled=true;$('#global').disabled=true;$('#geo-update').disabled=true;$('#geo-rollback').disabled=true;}}
 let selectNew=false;
 function close(){if(downloadURL){URL.revokeObjectURL(downloadURL);downloadURL=null;}$('#dialog').close();$('#dialogbody').replaceChildren();}
 function modal(html){close();$('#dialogbody').innerHTML=html;
@@ -121,7 +122,7 @@ function modal(html){close();$('#dialogbody').innerHTML=html;
     field.onchange();
   }
   $('#dialog').showModal();}
-async function action(p){if(busy)return;busy=true;if(state)render();try{const d=await api('action',p);selectNew=p.op==='create';message(d.notice||'Сохранено');close();}catch(e){message(e.message);}finally{busy=false;await refresh();}}
+async function action(p){if(busy||stateUnavailable)return;busy=true;if(state)render();try{const d=await api('action',p);selectNew=p.op==='create';message(d.notice||'Сохранено');close();}catch(e){message(e.message);}finally{busy=false;await refresh();}}
 $('#geo-update').onclick=()=>action({op:'geo_update'});
 $('#geo-rollback').onclick=()=>{if(confirm('Вернуть предыдущую RU-базу? Соединения раздельных профилей будут переподключены.'))action({op:'geo_rollback'});};
 $('#cancel').onclick=close;

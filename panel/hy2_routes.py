@@ -18,7 +18,7 @@ def helper(payload):
     if not result['ok']: raise ValueError(result['error'])
     return result['data']
 
-def register(app,authorized,csrf):
+def register(app,authorized,csrf,profile_deleted=None):
     @app.get('/control/hysteria')
     def hy2_home():
         if not authorized(): return redirect('/control/')
@@ -33,7 +33,11 @@ def register(app,authorized,csrf):
     def hy2_action():
         data=request.get_json(silent=True)
         if not isinstance(data,dict) or data.get('op') not in ('create','rename','toggle','rotate','limits','global','settings','delete'): abort(400)
-        try: return jsonify(helper(data))
+        try:
+            result=helper(data)
+            if profile_deleted and data.get('op')=='delete':
+                profile_deleted('hy2',data.get('id'))
+            return jsonify(result)
         except (OSError,ValueError) as e: return jsonify(error=str(e)),400
 
     @app.post('/control/api/hy2/key')

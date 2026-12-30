@@ -153,6 +153,35 @@ class DeviceIconTests(unittest.TestCase):
         self.assertEqual(self.post({'remove':key}).status_code,400)
         self.assertEqual(len(self.custom()),1)
 
+    def test_profile_cleanup_only_after_confirmed_delete_and_exact_protocol(self):
+        image=self.upload().json['id']
+        endpoints=[('tg','/control/api/action',self.mod),('hy2','/control/api/hy2/action',None),
+                   ('awg','/control/api/awg/action',None),('qwdtt','/control/api/qwdtt/action',None)]
+        import hy2_routes,awg_routes,qwdtt_routes
+        helpers={'tg':self.mod,'hy2':hy2_routes,'awg':awg_routes,'qwdtt':qwdtt_routes}
+        remaining={proto+':same' for proto,_,_ in endpoints}
+        for key in remaining:
+            self.assertEqual(self.edit(key,{'device':'Tablet','icon':image}).status_code,200)
+        for proto,path,_ in endpoints:
+            data={'op':'delete','id':'same','confirm_name':'Fixture'}
+            def invoke(headers=HEADERS):
+                return self.client.post(path,base_url=ORIGIN,json=data,headers=headers)
+            for failure in (TimeoutError('offline'),ValueError('not confirmed')):
+                with patch.object(helpers[proto],'helper',side_effect=failure):
+                    self.assertGreaterEqual(invoke().status_code,400)
+                self.assertEqual(set(self.get()['devices']),remaining)
+            with patch.object(helpers[proto],'helper',return_value={'ok':True}) as helper:
+                self.assertEqual(invoke({'Origin':ORIGIN}).status_code,403)
+                helper.assert_not_called()
+                self.assertEqual(set(self.get()['devices']),remaining)
+                self.assertEqual(invoke().status_code,200)
+                helper.assert_called_once_with(data)
+            remaining.remove(proto+':same')
+            self.assertEqual(set(self.get()['devices']),remaining)
+            self.assertEqual(self.custom()[0]['uses'],len(remaining))
+        self.assertEqual(self.custom()[0]['id'],image)
+        self.assertEqual(self.client.get(icons.BASE+'/'+image,base_url=ORIGIN).status_code,200)
+
     def test_existing_catalogue_reopens_without_loss(self):
         img=self.upload().json['id']
         self.edit('qwdtt:abc',{'icon':img,'device':'Router'})

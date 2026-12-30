@@ -98,10 +98,10 @@ def authorized():
     return session.get('owner') is True and bool(owner() and owner()['verified'])
 
 from hy2_routes import register as register_hysteria
-register_icons(app, db, backup_changed)
-register_hysteria(app,authorized,csrf)
+profile_deleted = register_icons(app, db, backup_changed)
+register_hysteria(app,authorized,csrf,profile_deleted)
 from awg_routes import register as register_amnezia
-register_amnezia(app,authorized,csrf)
+register_amnezia(app,authorized,csrf,profile_deleted)
 
 from backup_routes import register as register_backups
 register_backups(app,authorized,csrf)
@@ -114,7 +114,7 @@ register_svalka(app,authorized,csrf)
 from buferturn_routes import register as register_buferturn
 register_buferturn(app,authorized,csrf)
 from qwdtt_routes import register as register_qwdtt
-register_qwdtt(app,authorized,csrf)
+register_qwdtt(app,authorized,csrf,profile_deleted)
 
 @app.context_processor
 def migration_context():
@@ -434,6 +434,7 @@ def api_action():
             with db() as conn:
                 conn.execute('UPDATE events SET ack=1 WHERE profile=?',(data.get('id'),))
                 conn.execute('DELETE FROM monitor WHERE profile=?',(data.get('id'),))
+            profile_deleted('tg',data.get('id'))
         return jsonify(ok=True)
     except (ValueError,OSError) as error:
         return jsonify(error=str(error)),400
@@ -471,7 +472,7 @@ def api_ack():
 
 @app.get(PREFIX+'/static/<path:name>')
 def assets(name):
-    if name not in ('terminal.css','terminal.js','devices.js','inter-display-black.ttf','inter-medium.ttf','jetbrains-mono-medium.ttf','updates.js','updates.css','panel.css','panel.js','monitor.js','monitor.css','hysteria.css','hysteria.js','amnezia.js','backups.js','backups.css','migration.js','cascade.js','cascade.css','svalka.js','svalka.css','buferturn.js','buferturn.css','qwdtt.js','favicon.svg','favicon.ico','apple-touch-icon.png'):
+    if name not in ('terminal.css','terminal.js','presentation.js','devices.js','inter-display-black.ttf','inter-medium.ttf','jetbrains-mono-medium.ttf','updates.js','updates.css','panel.css','panel.js','monitor.js','monitor.css','hysteria.css','hysteria.js','amnezia.js','backups.js','backups.css','migration.js','cascade.js','cascade.css','svalka.js','svalka.css','buferturn.js','buferturn.css','qwdtt.js','favicon.svg','favicon.ico','apple-touch-icon.png'):
         abort(404)
     return app.send_static_file(name)
 
