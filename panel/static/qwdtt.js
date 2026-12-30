@@ -24,7 +24,6 @@ function routeText(){
 }
 function render(){
  const list=state.profiles,p=list.find(x=>x.id===selected)||list[0];selected=p?.id||null;
- $('#address').textContent=state.host+':'+state.port+' / UDP и TCP';
  $('#new').disabled=busy||!state.online;$('#empty').hidden=list.length!==0;
  $('#count-all').textContent=list.length;$('#count-active').textContent=list.filter(x=>!x.is_deactivated).length;
  $('#count-online').textContent=state.online?list.reduce((n,x)=>n+(x.active_devices||0),0):'—';

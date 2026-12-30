@@ -352,3 +352,33 @@ dialog::backdrop{background:var(--backdrop)}
    the live card, and reserve the desktop scrollbar even on short pages. */
 html{scrollbar-gutter:stable}
 #fsociety-preview .fc-navigation[aria-busy=true] .fc-protocol.pt-pending{box-shadow:inset 0 0 0 1px var(--accent);cursor:progress}
+
+
+/* Protocol pages share one title / action-row layout. Do not let the
+   Hysteria-only base media rule shift the cards when navigating from Telegram. */
+@media(max-width:720px){
+ #fsociety-preview .fc .fc-heading:has(#new){flex-direction:column;align-items:flex-start}
+}
+@media(max-width:360px){
+ #fsociety-preview .fc .fc-heading:has(#new) .fc-actions button{flex:1 1 auto;padding-inline:6px}
+}
+
+
+/* Migration is a destructive two-step form, not a continuation of the
+   preceding divider. Preserve the same form/guards, with a clear action block. */
+#fsociety-preview .fc .pt-migration .pt-migration-status{display:grid;gap:8px;padding:14px 16px;margin:0 0 8px;background:var(--card);border:1px solid var(--divider);border-radius:14px;overflow-wrap:anywhere}
+#fsociety-preview .fc .pt-migration .pt-migration-status p{margin:0}
+#fsociety-preview .fc .pt-migration #migration-state{font-weight:600}
+#fsociety-preview .fc .pt-migration #migration-error{color:var(--accent)}
+#fsociety-preview .fc .pt-migration #migration-error:empty{display:none}
+#fsociety-preview .fc .pt-migration #migration-backup{color:var(--muted)}
+#fsociety-preview .fc .pt-migration .fc-rule{grid-template-columns:minmax(0,1fr);padding-block:16px}
+#fsociety-preview .fc .pt-migration .fc-rule h3{font-size:15px;font-weight:600;margin:0 0 8px}
+#fsociety-preview .fc .pt-migration .fc-rule p{margin:8px 0 0;max-width:100ch;overflow-wrap:anywhere}
+#fsociety-preview .fc .pt-migration #migration-form{display:grid;gap:14px;max-width:650px;margin:16px 0 4px;padding:clamp(12px,2vw,18px);background:var(--card);border:1px solid var(--divider);border-radius:15px}
+#fsociety-preview .fc .pt-migration .pt-migration-confirm{display:grid;gap:8px;min-width:0}
+#fsociety-preview .fc .pt-migration label[for=migration-confirm]{font-weight:600;overflow-wrap:anywhere}
+#fsociety-preview .fc .pt-migration #migration-form button{justify-self:start;max-width:100%}
+#fsociety-preview .fc .pt-migration .pt-migration-resume{display:grid;gap:10px;padding-top:14px;border-top:1px solid var(--divider)}
+#fsociety-preview .fc .pt-migration .pt-migration-resume p{margin:0;color:var(--muted)}
+@media(max-width:580px){#fsociety-preview .fc .pt-migration #migration-form button{width:100%}}

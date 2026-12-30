@@ -58,7 +58,6 @@ function render(){
 const focusedSpeed=document.activeElement?.dataset?.speedFor;
 renderRouting();
 const u=state.users.find(x=>x.id===selected)||state.users[0];selected=u?.id||null;
-$('#address').textContent=state.host+':'+state.port+' / '+state.users.length+' пользователей';
 $('#global').textContent=state.paused?'▶ Включить всё':'Ⅱ Приостановить всё';$('#global').disabled=busy;$('#new').disabled=busy;
 $('#empty').hidden=state.users.length!==0;$('#online').textContent=state.telemetry_ok?state.users.filter(x=>x.online).length:'—';
 $('#traffic').textContent=bytes(state.users.reduce((n,x)=>n+x.today,0));$('#warnings').textContent=state.users.filter(x=>x.reason).length;
