@@ -67,7 +67,11 @@ def controls(pg, base):
     # asymmetric and zero values must round-trip via the actual AWG controller.
     chip=pg.locator('[data-speed-for]').first
     expect(chip).to_have_text('Без ограничений')
-    chip.click()
+    chip.focus()
+    old_chip=chip.element_handle()
+    pg.wait_for_function('element=>!element.isConnected',arg=old_chip,timeout=12000)
+    expect(chip).to_be_focused()
+    chip.press('Enter')
     f=pg.locator('#rm-speed-form')
     f.locator('[data-rate="50"]').click()
     expect(f.locator('[name=up]')).to_have_value('50')
@@ -75,6 +79,7 @@ def controls(pg, base):
     f.locator('[name=up]').fill('5')
     f.locator('button[type=submit],button:not([type])').last.click()
     expect(chip).to_have_text('Лимит ↓ 50 ↑ 5 Мбит/с')
+    expect(chip).to_be_focused()
     pg.reload()
     expect(chip).to_have_text('Лимит ↓ 50 ↑ 5 Мбит/с')
     pg.click('#detail [data-op=speed]')

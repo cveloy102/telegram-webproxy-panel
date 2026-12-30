@@ -48,7 +48,13 @@ $('#routing-status').textContent=!r?'Нет данных о RU-базе':[
 ].filter(Boolean).join('. ');
 }
 const limitText=u=>u.limit_down||u.limit_up?'Лимит ↓ '+(u.limit_down||'∞')+' ↑ '+(u.limit_up||'∞')+' Мбит/с':'Без ограничений';
+function focusSpeed(id){
+ if(!id||document.activeElement!==document.body)return;
+ const b=Array.from($('#users').querySelectorAll('button[data-speed-for]')).find(el=>el.dataset.speedFor===id);
+ if(b&&!b.disabled&&b.getClientRects().length)b.focus({preventScroll:true});
+}
 function render(){
+const focusedSpeed=document.activeElement?.dataset?.speedFor;
 renderRouting();
 const u=state.users.find(x=>x.id===selected)||state.users[0];selected=u?.id||null;
 $('#address').textContent=state.host+':'+state.port+' / '+state.users.length+' пользователей';
@@ -58,6 +64,7 @@ $('#traffic').textContent=bytes(state.users.reduce((n,x)=>n+x.today,0));$('#warn
 $('#updated').textContent=state.telemetry_ok?'Обновлено '+date(state.updated):'Нет свежих данных';
 $('#alerts').innerHTML=state.speed_error?'<div class="fc-alert">Применение лимитов скорости не подтверждено. Повторяем попытку.</div>':state.telemetry_ok?'':'<div class="fc-alert">Нет свежих данных AmneziaWG. Онлайн временно неизвестен; показаны последние сохранённые счётчики.</div>';
 $('#users').innerHTML=state.users.map(x=>`<article class="pt-awg-row"><button type="button" class="fc-user" data-pt-expires="${Number(x.expires)||0}" data-user="${x.id}" aria-pressed="${selected===x.id}"><span class="fc-user-top"><span class="awg-user-title"><span class="fc-user-name">${esc(x.name)}</span>${routeBadge(x)}</span><span class="fc-status ${x.online&&state.telemetry_ok?'':'off'}">${esc(status(x))}</span></span><span class="fc-user-sub"><span>${esc(x.grp)} · ${esc(x.address)}</span><span>Всего <b>${bytes(x.up+x.down)}</b></span></span></button><div class="pt-awg-foot"><span class="rm-speed" data-rm-user="${x.id}">Скорость —</span><button type="button" class="fc-button pt-speed-chip" data-speed-for="${x.id}" aria-label="Ограничение скорости: ${esc(x.name)}, ${limitText(x)}" ${busy||stateUnavailable?'disabled':''}>${limitText(x)}</button></div></article>`).join('');
+focusSpeed(focusedSpeed);
 if(!u){$('#detail').innerHTML='<h3>Выдай первый ключ</h3>';return;}
 $('#detail').innerHTML=`<div class="fc-label">AMNEZIAWG 3.1 / USER</div><h3 class="awg-user-title">${esc(u.name)} ${routeBadge(u)}</h3><p class="fc-status ${u.online&&state.telemetry_ok?'':'off'}">${esc(status(u))}</p><div class="pt-speed-line"><button type="button" class="fc-button pt-speed-chip" data-op="speed" data-id="${u.id}" ${busy||stateUnavailable?'disabled':''}>Ограничение скорости</button><small>${limitText(u)}</small></div><div class="rm-rate" data-rm-detail="${u.id}" data-down="${u.limit_down||0}" data-up="${u.limit_up||0}"></div><dl><dt>Группа</dt><dd>${esc(u.grp)}</dd><dt>Сервер</dt><dd>${esc(state.host)}:${state.port} / UDP</dd><dt>Адрес в VPN</dt><dd>${esc(u.address)}</dd><dt>Маршрутизация</dt><dd>${esc(routeLabel(u.routing))}${u.routing_pending?' · применяется, соединения временно закрыты':''}</dd><dt>Сегодня</dt><dd>${bytes(u.today)}</dd><dt>За текущий месяц</dt><dd>${bytes(u.month)}</dd><dt>Всего</dt><dd>${bytes(u.up+u.down)}</dd><dt>Получено ↓ / отправлено ↑</dt><dd>${bytes(u.down)} / ${bytes(u.up)}</dd><dt>Последний обмен ключами</dt><dd>${date(u.last)}</dd><dt>Создан</dt><dd>${date(u.created)}</dd><dt>Действует до</dt><dd>${expiryLabel(u.expires)}</dd><dt>Лимит за весь срок ключа</dt><dd>${u.quota?bytes(u.quota):'Без лимита'}</dd><dt>При превышении</dt><dd>${u.enforce?'Отключать':'Предупреждать'}</dd></dl>${u.reason?'<p class="fc-risk">'+esc(u.reason)+'</p>':''}<div class="fc-actions">${[['key','Конфиг / QR'],['rename','Переименовать'],['toggle',u.enabled?'Приостановить':'Включить'],...(hasCascade()?[['routing','Маршрутизация'],['route_check','Проверить IP']]:[]),['limits','Срок / лимит'],['rotate','Заменить ключ'],['delete','Удалить профиль']].map(([op,label])=>`<button class="fc-button ${op==='delete'?'fc-risk':''}" data-op="${op}" data-id="${u.id}" ${busy?'disabled':''}>${label}</button>`).join('')}</div>${graph(u.history)}<p class="fc-muted">Онлайн — обмен ключами за последние 3 минуты. После отключения статус меняется с задержкой. Один профиль не показывает точное число устройств.</p>`;
 }
@@ -131,7 +138,7 @@ $('#dialog').addEventListener('cancel',e=>{e.preventDefault();close();});
 $('#new').onclick=()=>{modal('<h2>Выдать ключ</h2><form id="create"><label>Имя<input name="name" maxlength="40" required autocomplete="off"></label><label>Группа<select name="group"><option>Личное</option><option>Семья</option><option>Друзья</option></select></label>'+(hasCascade()?'<label>Маршрутизация<select name="routing">'+routeOptions('ru_split')+'</select></label>' : '')+'<button class="fc-button fc-primary">Создать</button></form>');$('#create').onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);action({op:'create',name:f.get('name'),group:f.get('group'),...(hasCascade()?{routing:f.get('routing')}:{})});};};
 $('#global').onclick=()=>{if(confirm(state.paused?'Включить все ключи?':'Приостановить подключения всех пользователей?'))action({op:'global',paused:!state.paused});};
 $('#users').addEventListener('pt-filter-select',e=>{if(state?.users.some(x=>x.id===e.detail)&&!busy){selected=e.detail;render()}});
-function openSpeed(u){
+function openSpeed(u,shortcutId){
  const down=u.limit_down||0,up=u.limit_up||0;
  modal(`<div class="fc-label">AMNEZIAWG / ЛИМИТ</div><h2>Ограничение скорости</h2><p class="fc-muted">${esc(u.name)} · ${esc(u.address)}</p>
  <form id="rm-speed-form">
@@ -150,14 +157,14 @@ function openSpeed(u){
  }
  form.oninput=sync;
  form.querySelectorAll('[data-rate]').forEach(btn=>btn.onclick=()=>{f.down.value=f.up.value=btn.dataset.rate;f.same.checked=true;sync()});
- form.onsubmit=e=>{e.preventDefault();action({op:'speed',id:u.id,down:+f.down.value,up:+f.up.value})};
+ form.onsubmit=async e=>{e.preventDefault();await action({op:'speed',id:u.id,down:+f.down.value,up:+f.up.value});if(!$('#dialog').open)focusSpeed(shortcutId)};
  sync();
 }
 $('#users').onclick=e=>{
  const shortcut=e.target.closest('button[data-speed-for]');
  if(shortcut?.dataset.speedFor){
   const u=state?.users.find(x=>x.id===shortcut.dataset.speedFor);
-  if(u&&!busy&&!stateUnavailable)openSpeed(u);
+  if(u&&!busy&&!stateUnavailable)openSpeed(u,shortcut.dataset.speedFor);
   return;
  }
  const b=e.target.closest('button[data-user]');if(b&&state){selected=b.dataset.user;render();}
