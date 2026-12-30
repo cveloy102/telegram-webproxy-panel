@@ -73,15 +73,15 @@ function details(host){
 function display(){
  const {cascade,rtt,down}=snapshot, enabled=!!cascade?.enabled;
  if(cascade&&!enabled)exit=false;
- const stale=!snapshot.entry;
+ const stale=!snapshot.entry, unknown=!!cascade?.unknown, noExit=enabled&&!down&&!snapshot.exit;
  const host=exit?(down?null:snapshot.exit):snapshot.entry;
  const alert=$('#pt-alert'),blocked=enabled&&down;
  const age=lastGood?' Последние данные '+Math.floor((Date.now()-lastGood)/1000)+' с назад.':'';
- alert.hidden=!(blocked||stale);
- alert.textContent=blocked?'Туннель недоступен. Выход через каскад не подтверждён.'+age:stale?'Нет свежих данных мониторинга.'+age:'';
+ alert.hidden=!(blocked||stale||unknown||noExit);
+ alert.textContent=blocked?'Туннель недоступен. Выход через каскад не подтверждён.'+age:stale?'Нет свежих данных мониторинга.'+age:unknown?'Состояние каскада неизвестно.':noExit?'Нет свежих данных с выхода. Обрыв туннеля не подтверждён.':'';
  document.documentElement.classList.toggle('pt-outage',!!blocked);
  const jump=$('.pt-cascade');
- jump.textContent=blocked?'Каскад · обрыв':stale?'Каскад · нет данных':enabled?'Каскад ●':'Каскад';
+ jump.textContent=blocked?'Каскад · обрыв':(stale||unknown)?'Каскад · нет данных':noExit?'Каскад · нет данных с выхода':enabled?'Каскад ●':'Каскад';
  jump.classList.toggle('rm-bad',!!blocked);
  const title=exit?'ВЫХОД · '+cascade?.name:'ВХОД · RU';
  $('.rm-top').hidden=!enabled;
@@ -172,7 +172,7 @@ async function refresh(){
  try{
   const resp=await fetch('/control/api/monitor?protocol='+protocol,{signal:AbortSignal.timeout(7000)});
   if(!resp.ok)throw Error();
-  snapshot=await resp.json();if(snapshot.entry&&!snapshot.down)lastGood=Date.now();
+  snapshot=await resp.json();if(snapshot.entry&&!snapshot.down&&(!snapshot.cascade?.enabled||snapshot.exit))lastGood=Date.now();
  }catch{snapshot={cascade:snapshot.cascade}}
  finally{fetching=false}
  display();userRates();

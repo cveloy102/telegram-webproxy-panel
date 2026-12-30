@@ -1,6 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let busy=false,current=null,loaded=false;
+let busy=false,current=null,loaded=false,previous=null,epoch=0;
+function identity(state){return {host:state.host??null,port:state.port??null,name:state.name??null};}
 async function api(payload){
   const response=await fetch('/control/api/cascade/'+(payload?'action':'state'),payload?{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':document.querySelector('meta[name="csrf"]').content},body:JSON.stringify(payload)}:{});
   const result=await response.json();if(!response.ok)throw Error(result.error||'Запрос не выполнен');return result;
@@ -12,21 +13,36 @@ function render(state){
   $('cascade-pairing').value=state.pairing?JSON.stringify(state.pairing):'Сначала сохрани адрес выходного сервера.';
   const check=state.last_check;
   $('cascade-check').textContent=check?'Последняя проверка: '+new Date(check.time*1000).toLocaleString()+' — '+(check.ok?'успешно, IP '+check.ip:'выход не подтверждён'):(state.handshake?'Последнее соединение: '+new Date(state.handshake*1000).toLocaleString()+'. Выполни проверку выхода.':'Выход через туннель ещё не подтверждён.');
-  if(!loaded){if(state.host){$('cascade-name').value=state.name;$('cascade-host').value=state.host;$('cascade-port').value=state.port;}loaded=true;}
+  if(!loaded){previous=identity(state);if(state.host){$('cascade-name').value=state.name;$('cascade-host').value=state.host;$('cascade-port').value=state.port;}loaded=true;}
   for(const control of $('cascade-config').elements)control.disabled=busy||state.enabled;
   for(const control of $('cascade-pair').elements)control.disabled=busy||state.enabled||!state.pairing;
   $('cascade-test').disabled=busy||!state.configured;
   $('cascade-enable').disabled=busy||!state.configured||state.enabled;
   $('cascade-disable').disabled=busy||!state.enabled;
 }
-async function refresh(){if(busy)return;try{render(await api());}catch(error){$('cascade-error').textContent=error.message;for(const button of document.querySelectorAll('.fc-main button'))button.disabled=true;}}
+async function refresh(){
+  if(busy)return;
+  const stamp=++epoch;
+  try{const state=await api();if(stamp===epoch)render(state);}
+  catch(error){if(stamp!==epoch)return;current=null;$('cascade-error').textContent=error.message;
+    $('cascade-state').textContent='Нет свежих данных о каскаде.';for(const button of document.querySelectorAll('.fc-main button'))button.disabled=true;}
+}
 async function act(payload,message){
-  if(busy)return;busy=true;if(current)render(current);$('cascade-error').textContent='';$('cascade-message').textContent='Выполняется…';
-  try{render(await api(payload));$('cascade-message').textContent=message;}
+  if(busy||!current)return;++epoch;busy=true;render(current);$('cascade-error').textContent='';$('cascade-message').textContent='Выполняется…';
+  try{const next=await api(payload);if(payload.op==='configure')loaded=false;render(next);$('cascade-message').textContent=message;}
   catch(error){$('cascade-message').textContent='';$('cascade-error').textContent=error.message;}
   finally{busy=false;await refresh();}
 }
-$('cascade-config').addEventListener('submit',event=>{event.preventDefault();act({op:'configure',name:$('cascade-name').value.trim(),host:$('cascade-host').value.trim(),port:Number($('cascade-port').value)},'Адрес сохранён. Передай данные RU в установщик выходного узла.');});
+$('cascade-config').addEventListener('submit',event=>{
+  event.preventDefault();if(!current||busy||!previous)return;
+  const payload={op:'configure',name:$('cascade-name').value.trim(),host:$('cascade-host').value.trim(),port:Number($('cascade-port').value),previous};
+  const moved=payload.host!==previous.host||payload.port!==previous.port;
+  if(current.configured&&moved){
+    if(!confirm('Заменить '+previous.host+':'+previous.port+' на '+payload.host+':'+payload.port+'? Сопряжение нужно будет выполнить заново.'))return;
+    payload.confirm='REPLACE';
+  }
+  act(payload,moved?'Адрес сохранён. Передай данные входа установщику выходного узла.':'Сохранено. Адрес, ключ и состояние туннеля не изменены.');
+});
 $('cascade-pair').addEventListener('submit',event=>{event.preventDefault();try{const reply=JSON.parse($('cascade-reply').value);act({op:'pair',reply},'Ответ добавлен. Проверь выход перед включением.');}catch(error){$('cascade-error').textContent='Не удалось прочитать JSON. Вставь ответ установщика целиком.';}});
 $('cascade-test').addEventListener('click',()=>act({op:'check'},'Проверка выхода прошла.'));
 $('cascade-enable').addEventListener('click',()=>{if(confirm('Направить весь трафик клиентов через зарубежный сервер? Текущие подключения прервутся.'))act({op:'enable'},'Каскад включён. Переподключи VPN.');});

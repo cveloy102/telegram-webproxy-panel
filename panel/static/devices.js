@@ -17,7 +17,7 @@
  function image(id){
   const el=make('img','pt-image');
   el.alt='';el.loading='lazy';el.src=url+'/'+encodeURIComponent(id);
-  el.onerror=()=>{el.hidden=true;el.parentElement.title='Иконка недоступна'};
+  el.onerror=()=>{el.hidden=true;if(el.parentElement)el.parentElement.title='Иконка недоступна'};
   return el
  }
  async function request(path='',body=null,type='application/json'){
@@ -81,7 +81,7 @@
     b.onclick=()=>{pick=item.id;list.querySelector('[aria-pressed=true]')?.setAttribute('aria-pressed','false');b.setAttribute('aria-pressed','true')}
    }else if(!item.stock){
     const remove=make('button','fc-button','Удалить');
-    remove.onclick=()=>{if(confirm('Удалить «'+item.name+'» и снять эту иконку с устройств?'))commit({remove:item.id})};
+    remove.onclick=()=>{if(confirm('Удалить «'+item.name+'»? Привязок к устройствам сейчас: '+item.uses+'.'))commit({remove:item.id,expected:item.remove_revision})};
     cell.append(remove)
    }
    list.append(cell)

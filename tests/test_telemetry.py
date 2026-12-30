@@ -3,7 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'panel'))
-from telemetry import Rates,counters
+from telemetry import Rates,counters,Monitor
+from unittest.mock import patch
 
 
 class RateTests(unittest.TestCase):
@@ -37,6 +38,16 @@ class RateTests(unittest.TestCase):
         r.ingest(86410,{})
         self.assertFalse(r.daily)
         self.assertFalse(r.points)
+
+    def test_stale_cascade_status_is_unknown_not_confirmed(self):
+        with tempfile.TemporaryDirectory() as work:
+            monitor=Monitor(Path(work))
+            with patch('telemetry.RUNTIME',Path(work)), patch('telemetry.time.time',return_value=100):
+                self.assertTrue(monitor.snapshot(None)['cascade']['unknown'])
+                monitor.sample('cascade',lambda _: {'configured':True,'enabled':True,'name':'Exit'})
+                self.assertTrue(monitor.snapshot(None)['cascade']['enabled'])
+            with patch('telemetry.RUNTIME',Path(work)), patch('telemetry.time.time',return_value=117):
+                self.assertEqual(monitor.snapshot(None)['cascade'],{'unknown':True})
 
     def test_protocol_fields(self):
         for proto in ('hy2','awg'):

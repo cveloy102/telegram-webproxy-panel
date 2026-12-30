@@ -1,6 +1,7 @@
 """Owner-only icon catalogue. Uploaded bytes never become static assets."""
 import hashlib
 import io
+import json
 import re
 import secrets
 import sqlite3
@@ -27,6 +28,8 @@ def decode(raw, mime):
         with Image.open(io.BytesIO(raw), formats=list(TYPES)) as im:
             if mime not in TYPES[im.format] or max(im.size) > 2048 or getattr(im, 'is_animated', False):
                 raise ValueError()
+            im.verify()
+        with Image.open(io.BytesIO(raw), formats=list(TYPES)) as im:
             im.load()
             image = ImageOps.exif_transpose(im).convert('RGBA')
             image.thumbnail((256, 256), Image.Resampling.LANCZOS)
@@ -38,11 +41,25 @@ def decode(raw, mime):
         raise ValueError('Нужен корректный статичный ICO, PNG, JPEG или WebP до 2048 × 2048 с верным типом файла.') from exc
 
 
+def removal_token(instance, refs):
+    # The catalogue is a snapshot: never delete an icon re-uploaded since it was
+    # displayed, or silently detach profiles changed in a different browser.
+    encoded = json.dumps([instance, sorted(refs)], ensure_ascii=True,
+                         separators=(',', ':')).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def register_icons(app, db, changed):
     with closing(db()) as conn, conn:
         conn.executescript("""
         CREATE TABLE IF NOT EXISTS pt_images(
           id TEXT PRIMARY KEY, label TEXT NOT NULL, data BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS pt_image_instances(id TEXT PRIMARY KEY, instance TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS pt_image_insert AFTER INSERT ON pt_images
+          BEGIN INSERT OR REPLACE INTO pt_image_instances VALUES(NEW.id, lower(hex(randomblob(16)))); END;
+        CREATE TRIGGER IF NOT EXISTS pt_image_delete AFTER DELETE ON pt_images
+          BEGIN DELETE FROM pt_image_instances WHERE id=OLD.id; END;
+        INSERT OR IGNORE INTO pt_image_instances SELECT id,lower(hex(randomblob(16))) FROM pt_images;
         CREATE TABLE IF NOT EXISTS pt_devices(
           profile TEXT PRIMARY KEY, device TEXT NOT NULL, icon TEXT NOT NULL, revision TEXT NOT NULL);
         """)
@@ -52,9 +69,16 @@ def register_icons(app, db, changed):
         icons = [dict(id=k, name=k.replace('_',' '), stock=True) for k in sorted(STOCK)]
         with closing(db()) as conn:
             conn.execute('BEGIN')
-            icons.extend(dict(id=k, name=name) for k,name in conn.execute('SELECT id,label FROM pt_images'))
             devices = {k:dict(device=d, icon=i, revision=r) for k,d,i,r in conn.execute(
                 'SELECT profile,device,icon,revision FROM pt_devices')}
+            refs = {}
+            for profile, row in devices.items():
+                refs.setdefault(row['icon'], []).append((profile, row['revision']))
+            for key, label, instance in conn.execute(
+                    'SELECT i.id,i.label,v.instance FROM pt_images i JOIN pt_image_instances v ON i.id=v.id ORDER BY i.label,i.id'):
+                links = refs.get(key, [])
+                icons.append(dict(id=key, name=label, stock=False, uses=len(links),
+                                  remove_revision=removal_token(instance, links)))
         return jsonify(icons=icons, devices=devices)
 
     @app.get(BASE+'/<name>')
@@ -91,10 +115,16 @@ def register_icons(app, db, changed):
     @app.post(BASE)
     def icon_edit():
         payload=request.get_json()
+        if not isinstance(payload,dict):
+            abort(400)
         with closing(db()) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
-            if set(payload)=={'remove'} and isinstance(payload['remove'],str):
+            if set(payload)=={'remove','expected'} and isinstance(payload['remove'],str) and isinstance(payload['expected'],str):
                 key=payload['remove']
+                instance=conn.execute('SELECT instance FROM pt_image_instances WHERE id=?',(key,)).fetchone()
+                refs=conn.execute('SELECT profile,revision FROM pt_devices WHERE icon=?',(key,)).fetchall()
+                if not instance or payload['expected']!=removal_token(instance[0], [tuple(r) for r in refs]):
+                    return jsonify(error='Список назначений изменился. Проверьте его и подтвердите удаление заново.'),409
                 if not conn.execute('DELETE FROM pt_images WHERE id=?',(key,)).rowcount:
                     return jsonify(error='Иконка уже удалена.'),409
                 conn.execute("UPDATE pt_devices SET icon='',revision=lower(hex(randomblob(16))) WHERE icon=?",(key,))
@@ -115,6 +145,8 @@ def register_icons(app, db, changed):
                 icon=patch.get('icon',icon)
                 if icon and icon not in STOCK and not conn.execute('SELECT 1 FROM pt_images WHERE id=?',(icon,)).fetchone():
                     return jsonify(error='Иконка больше недоступна.'),409
+                if row and (device,icon)==(row[0],row[1]):
+                    return jsonify(ok=True)
                 conn.execute('INSERT OR REPLACE INTO pt_devices VALUES(?,?,?,?)',
                              (key,device,icon,secrets.token_hex(16)))
         changed()

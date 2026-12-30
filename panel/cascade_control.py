@@ -89,7 +89,7 @@ class Controller:
             address = next(line[3:].strip() for line in response.splitlines() if line.startswith('ip='))
             address = endpoint(address)
             if address != state['host']:
-                raise ValueError('Выходной IP не совпал с адресом Норвегии: проверь NAT у хостера.')
+                raise ValueError('Выходной IP не совпал с адресом выходного узла: проверь NAT у хостера.')
         except Exception:
             self.last_check = {'time': int(time.time()), 'ok': False}
             raise ValueError('Выход через зарубежный сервер не подтверждён. Проверь UDP-порт, ключи и firewall обоих VPS.') from None
@@ -133,13 +133,27 @@ class Controller:
             state = self.read()
             if op == 'status': return self.status()
             if op == 'configure':
-                if state['enabled']: raise ValueError('Сначала явно выключи каскад перед заменой узла.')
                 name = payload.get('name', '')
                 port = payload.get('port')
                 if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or any(ord(c) < 32 for c in name):
                     raise ValueError('Название: от 1 до 60 символов.')
                 if type(port) is not int or not 1024 <= port <= 65535: raise ValueError('UDP-порт: от 1024 до 65535.')
                 host = endpoint(payload.get('host'))
+                previous = {k: state.get(k) for k in ('host', 'port', 'name')}
+                if 'previous' in payload and payload['previous'] != previous:
+                    raise ValueError('Настройки изменились в другой вкладке. Обнови страницу перед сохранением.')
+                if (host, port) == (state.get('host'), state.get('port')):
+                    # A second Save must not drop pairing, restart the tunnel, or clear a successful check.
+                    if name.strip() != state.get('name'):
+                        state['name'] = name.strip()
+                        atomic(self.path, state)
+                        from backup_notify import changed
+                        changed()
+                    return self.status()
+                if state['enabled']:
+                    raise ValueError('Сначала явно выключи каскад перед заменой узла.')
+                if state.get('exit_public_key') and (payload.get('confirm') != 'REPLACE' or payload.get('previous') != previous):
+                    raise ValueError('Замена сбросит сопряжение. Обнови страницу и подтверди новый адрес или порт.')
                 key = self.root / 'private.key'
                 if not key.exists():
                     private = run('wg', 'genkey').stdout.strip()

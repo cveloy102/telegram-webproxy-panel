@@ -34,7 +34,7 @@ const document = {hidden:false, querySelector:() => ({content:'synthetic-csrf'})
 const window = b('@window'), frame = {};
 b('feed').value = room[0].id;
 b('issue-mode').value = b('create-mode').value = 'here';
-let read = async () => fixture(one), reads = 0;
+let read = async () => fixture(one), reads = 0, rejectInvite = false;
 const response = (body, status = 200) => ({
   ok:status < 400, status, headers:{get:()=> 'application/json'}, json:async () => body,
 });
@@ -54,6 +54,7 @@ const ctx = vm.createContext({document, window, location:{protocol:'https:'}, se
     if (data.space !== expectedSpace.get(data.id)) return response({
       error:'conflict', message:'Ключ не от этой ленты.'
     }, 409);
+    if(rejectInvite)return response({message:'Temporary outage'},503);
     accepted.push(data.id);
     return response({expiresAt:Date.now() + 3600000}, 201);
   }
@@ -178,6 +179,22 @@ const keyAccepted = () => {
   await submit();
   assert.deepEqual(accepted, [room[0].id,room[1].id,room[1].id]);
   assert.equal(b('reveal').hidden, true, 'offline flow does not manufacture a secret');
+  rejectInvite=true;
+  await submit();
+  assert.equal(b('retry').hidden,false);
+  // A refresh or a programmatic selection change must not send the pending invite for an old feed.
+  const beforeRetry=requests.length;
+  b('feed').value=room[0].id;
+  await click('retry');
+  assert.equal(requests.length,beforeRetry);
+  assert.equal(b('retry').hidden,true);
+  change('feed',room[1].id);
+  await submit();
+  assert.equal(b('retry').hidden,false);
+  rejectInvite=false;
+  await click('retry');
+  assert.equal(b('retry').hidden,true);
+  assert.deepEqual(requests.at(-2).data,requests.at(-1).data,'same feed and exact pending invite are retried');
   const wire = JSON.stringify(requests);
   for (const seed of [one,two]) assert.ok(!wire.includes(seed.toString('base64url')));
   assert.ok(!wire.includes('ct2.'));

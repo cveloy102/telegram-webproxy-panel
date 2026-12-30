@@ -155,6 +155,13 @@ class Controller:
         for path,queries in [(self.paths['owner']/'panel.sqlite3',['SELECT salt,hash,totp,verified FROM owner','SELECT hash FROM recovery ORDER BY hash','SELECT * FROM settings']), (self.paths['hy2']/'hy2.sqlite3',['SELECT id,name,secret,enabled,quota,expires,enforce FROM users ORDER BY id','SELECT k,v FROM settings WHERE k NOT IN ("started","epoch") ORDER BY k'])]:
             if not path.exists():continue
             with contextlib.closing(sqlite3.connect(f'file:{path}?mode=ro',uri=True)) as c:
+                if path == self.paths['owner']/'panel.sqlite3':
+                    # An icon upload/assignment must schedule a snapshot even if a notification was lost.
+                    # IDs address normalized images by content; do not hash every image BLOB every tick.
+                    present = {row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                    if 'pt_images' in present: queries.append('SELECT id,label FROM pt_images ORDER BY id')
+                    if 'pt_image_instances' in present: queries.append('SELECT id,instance FROM pt_image_instances ORDER BY id')
+                    if 'pt_devices' in present: queries.append('SELECT profile,device,icon,revision FROM pt_devices ORDER BY profile')
                 for query in queries:
                     try:parts.append(repr(c.execute(query).fetchall()).encode())
                     except sqlite3.OperationalError:

@@ -91,7 +91,7 @@ class Monitor:
         state = helper({'op':'status'})
         if proto=='cascade':
             self.cascade = {'enabled':bool(state.get('configured') and state.get('enabled')),
-                            'name':str(state.get('name') or 'EXIT')[:40]}
+                            'name':str(state.get('name') or 'EXIT')[:40], 'checked_at':time.time()}
         else:
             pair = counters(proto,state)
             if pair:self.rates[proto].ingest(*pair)
@@ -119,8 +119,11 @@ class Monitor:
             if not 0<=now-data['time']<16:data = {}
         except (OSError,ValueError,KeyError,TypeError):
             data = {}
-        if not self.cascade.get('enabled'):
+        cascade = self.cascade
+        if not 0 <= now-cascade.get('checked_at', 0) < 16:
+            cascade = {'unknown':True}
+        if not cascade.get('enabled'):
             data.pop('exit',None)
-        data.update(cascade=self.cascade,labels=SERVICES,
+        data.update(cascade=cascade,labels=SERVICES,
                     rates=self.rates[proto].snapshot(now) if proto in self.rates else {})
         return data

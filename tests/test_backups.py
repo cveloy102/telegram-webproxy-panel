@@ -33,6 +33,19 @@ class Backups(unittest.TestCase):
             c.executescript('CREATE TABLE users(id,name,grp,secret,enabled,quota,expires,enforce,up,down,last); CREATE TABLE settings(k,v);')
             c.executemany('INSERT INTO settings VALUES(?,?)',[('host',json.dumps('hy2.example.com')),('port','24443'),('epoch','"test"')])
             c.execute('INSERT INTO users VALUES(?,?,?,?,?,?,?,?,?,?,?)',('friend','Friend','Friends','synthetic',1,0,0,0,1,2,0))
+    def test_assignment_signature_includes_optional_icon_tables_without_blob_reads(self):
+        controller=Controller(self.root/'backup',self.paths)
+        signatures=[controller.signature()]
+        with sqlite3.connect(self.paths['owner']/'panel.sqlite3') as c:
+            c.executescript('CREATE TABLE pt_images(id,label,data); CREATE TABLE pt_devices(profile,device,icon,revision);')
+            for sql in ("insert into pt_images values('a','Phone',x'00')",
+                        "insert into pt_devices values('awg:123','Phone','a','r1')",
+                        "update pt_devices set revision='r2',device='Tablet'",
+                        "delete from pt_images"):
+                c.execute(sql);c.commit();signatures.append(controller.signature())
+        self.assertEqual(len(signatures),len(set(signatures)))
+        self.assertEqual(controller.signature(),signatures[-1])
+
     def test_portable_cascade_roundtrip_and_signature(self):
         self.paths['cascade']=self.root/'cascade';self.paths['cascade'].mkdir()
         state={'schema':1,'enabled':False}

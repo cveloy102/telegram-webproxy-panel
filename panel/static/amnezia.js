@@ -174,8 +174,7 @@ if(op==='speed'){
  form.onsubmit=e=>{e.preventDefault();action({op,id:u.id,down:f.limited.checked?+f.down.value:0,up:f.limited.checked?+f.up.value:0})};
  sync();return;
 }
-if(op==='limits'){const expiryDay=t=>new Date((t+21600)*1000).toISOString().slice(0,10);
-const expiryLabel=t=>t?expiryDay(t).split('-').reverse().join('.')+' (UTC+6)':'Без срока';
+if(op==='limits'){
 const date=u.expires?expiryDay(u.expires):'';modal(`<h2>Лимиты: ${esc(u.name)}</h2><form id="limits"><label>Трафик, ГБ (0 — без лимита)<input name="quota" type="number" min="0" max="100000" step="any" value="${u.quota/1024**3}" required></label><label>Последний день доступа (UTC+6)<input name="expires" type="date" min="${expiryDay(Date.now()/1000)}" value="${date}"></label><label><input name="enforce" type="checkbox" ${u.enforce?'checked':''}>Отключать по лимиту или сроку</label><button class="fc-button fc-primary">Сохранить</button></form>`);$('#limits').onsubmit=e=>{e.preventDefault();const f=e.target;action({op,id:u.id,quota_gb:Number(f.elements.quota.value),expires:f.elements.expires.value,enforce:f.elements.enforce.checked});};return;}
 if(op==='key')await showKey(u);
 };

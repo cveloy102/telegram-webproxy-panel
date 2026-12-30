@@ -54,6 +54,35 @@ class CascadeTests(unittest.TestCase):
         self.assertNotIn(PRIVATE, json.dumps(state))
         with self.assertRaises(ValueError): self.c.call(dict(op='pair', reply=dict(schema=1, exit_public_key=RU)))
 
+    def test_save_unchanged_or_rename_retains_pairing_health_and_runtime(self):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                state = self.save(enabled)
+                check = self.c.last_check = {'time': 100, 'ok': True}
+                req = dict(op='configure', name=state['name'], host=state['host'], port=state['port'])
+                with patch.object(self.c,'apply') as apply, patch.object(control,'remove_runtime') as teardown, patch.object(self.c,'status',side_effect=self.c.read):
+                    self.assertEqual(self.c.call(req),state)
+                    self.assertEqual(self.c.call(dict(req,name='Other name')),dict(state,name='Other name'))
+                    apply.assert_not_called();teardown.assert_not_called()
+                self.assertEqual(self.c.last_check,check)
+
+    def test_replace_requires_current_address_confirmation_and_disabled_cascade(self):
+        before=self.save()
+        previous={k:before[k] for k in ('host','port','name')}
+        change=dict(op='configure',name='Second',host='1.1.1.1',port=51821)
+        with patch.object(self.c,'apply') as apply, patch.object(control,'remove_runtime') as teardown:
+            for attrs in ({}, {'confirm':'REPLACE'}, {'previous':previous},
+                          {'confirm':'REPLACE','previous':dict(previous,name='Old tab')}):
+                with self.assertRaises(ValueError):self.c.call(dict(change,**attrs))
+            self.assertEqual(self.c.read(),before)
+            self.save(True)
+            with self.assertRaises(ValueError):self.c.call(dict(change,previous=previous,confirm='REPLACE'))
+            apply.assert_not_called();teardown.assert_not_called()
+            self.save(False)
+            after=self.c.call(dict(change,previous=previous,confirm='REPLACE'))
+            self.assertEqual(after['host'],'1.1.1.1');self.assertFalse(after['enabled'])
+            self.assertFalse(after['configured']);apply.assert_called_once();teardown.assert_called_once()
+
     def test_invalid_config_does_not_touch_runtime_or_saved_state(self):
         self.save()
         before = self.c.path.read_bytes()

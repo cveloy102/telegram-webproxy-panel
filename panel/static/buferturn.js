@@ -135,7 +135,8 @@
     nodes['create-button'].textContent = createOffline || draft ? 'Создать ленту' : 'Подготовить ключ';
     nodes.refresh.disabled = busy;
     nodes.retry.hidden = !pending;
-    nodes.retry.disabled = busy;
+    nodes.retry.disabled = busy || !ready || !pending || pending.id !== nodes.feed.value ||
+      (pending.code ? !currentKey || issueOffline : !issueOffline);
   }
 
   function hideCode() {
@@ -226,6 +227,7 @@
     else nodes.feed.replaceChildren(new Option('Сначала создай ленту', ''));
     if (feeds.some(feed => feed.id === prefer)) nodes.feed.value = prefer;
     if (local && local.id !== nodes.feed.value) clearLocalKey();
+    if (pending && pending.id !== nodes.feed.value) { pending=null; clearResult(); }
   }
 
   async function refresh() {
@@ -363,7 +365,7 @@
   nodes.retry.addEventListener('click', async () => {
     if (!ready || busy || !pending) return;
     if (pending.id !== nodes.feed.value ||
-        (pending.code ? !haveLocalKey() : nodes['issue-mode'].value !== 'offline')) {
+        (pending.code ? (!haveLocalKey() || nodes['issue-mode'].value !== 'here') : nodes['issue-mode'].value !== 'offline')) {
       pending = null;
       error('Лента или доступ изменились. Проверьте ключ и повторите выдачу.');
       render();

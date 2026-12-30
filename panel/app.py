@@ -129,7 +129,8 @@ def protect():
         if origin != 'https://'+HOST:
             abort(403)
         value=request.headers.get('X-CSRF-Token') or request.form.get('csrf','')
-        if not hmac.compare_digest(value, session.get('csrf','missing')):
+        expected=session.get('csrf')
+        if not expected or not isinstance(expected,str) or not isinstance(value,str) or not value.isascii() or not hmac.compare_digest(value,expected):
             abort(403)
     if request.path.startswith(PREFIX+'/api/') and not authorized():
         abort(401)
