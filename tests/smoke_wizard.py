@@ -23,6 +23,7 @@ import hysteria_install
 import recovery_wizard as wizard
 from backup_archive import encrypt,layout
 from migration_control import SERVICES
+from ci_caddy_loopback import fixture_port_checker
 
 
 def active(name):return subprocess.run(['systemctl','is-active','--quiet',name]).returncode==0
@@ -95,6 +96,11 @@ with tempfile.TemporaryDirectory(prefix='relay-wizard-smoke-') as folder:
     # Hysteria's DNS name must resolve locally for its HTTPS cover check.
     with open('/etc/hosts','a') as hosts:hosts.write('\n127.0.0.1 hy2.example.com\n')
     with contextlib.ExitStack() as stack:
+        # The recovery wizard deliberately stops the old Caddy and exercises the
+        # fresh wildcard bind guard. On an isolated hosted runner only, use the
+        # same verified loopback preflight as the fresh-entry fixture; foreign
+        # listeners and actual collisions still fail the original stock guard.
+        stack.enter_context(patch.object(setup,'check_tcp_port',fixture_port_checker(setup.check_tcp_port)))
         stack.enter_context(patch.object(setup,'packages'))
         stack.enter_context(patch.object(setup,'build',return_value=(work/'tproxy-server',mtproxy)))
         stack.enter_context(patch.object(setup,'public_ipv4',return_value='1.1.1.1'))
