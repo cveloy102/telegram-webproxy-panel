@@ -1,0 +1,157 @@
+(() => {
+ 'use strict';
+ const $=s=>document.querySelector(s);
+ const protocol=({'/control/':'tg','/control/amnezia':'awg','/control/hysteria':'hy2','/control/qwdtt':'qwdtt'})[location.pathname];
+ const users=$('#users'), detail=$('#detail'), pack=$('#pt-pack'), error=$('#pt-error');
+ const url='/control/api/device-icons', csrf=$('meta[name=csrf]').content;
+ const show=$('#pt-show'), save=$('#pt-save'), upload=$('#pt-upload'), files=$('#pt-files'), model=$('#pt-device');
+ let catalogue=null, target=null, pick='', expected=null, busy=false, generation=0;
+ try{show.checked=localStorage.getItem('pt-devices')!=='off'}catch{}
+ show.onchange=()=>{try{localStorage.setItem('pt-devices',show.checked?'on':'off')}catch{}decorate()};
+ const key=id=>protocol+':'+id;
+ const make=(tag,cls,text='')=>{
+  const el=document.createElement(tag);el.className=cls;el.textContent=text;
+  if(tag==='button')el.type='button';
+  return el
+ };
+ function image(id){
+  const el=make('img','pt-image');
+  el.alt='';el.loading='lazy';el.src=url+'/'+encodeURIComponent(id);
+  el.onerror=()=>{el.hidden=true;el.parentElement.title='Иконка недоступна'};
+  return el
+ }
+ async function request(path='',body=null,type='application/json'){
+  const opts={signal:AbortSignal.timeout(20000),cache:'no-store'};
+  if(body)Object.assign(opts,{method:'POST',headers:{'X-CSRF-Token':csrf,'Content-Type':type},body});
+  let response;
+  try{response=await fetch(url+path,opts)}catch{throw Error('Нет ответа сервера. Проверьте подключение и повторите.')}
+  const data=await response.json().catch(()=>null);
+  if(!response.ok)throw Object.assign(Error(data?.error||(response.status===413?'Файл больше 2 МиБ':'Не удалось выполнить запрос')), {status:response.status});
+  if(!data)throw Error('Некорректный ответ сервера');
+  return data
+ }
+ async function refresh(){
+  const rev=++generation,data=await request();
+  if(rev!==generation)return false;
+  if(!Array.isArray(data.icons)||!data.devices)throw Error('Не удалось получить библиотеку');
+  catalogue=data;decorate();return true
+ }
+ function decorate(){
+  if(!users||!protocol)return;
+  for(const row of users.querySelectorAll('[data-user]')){
+   row.querySelectorAll('.pt-image,.pt-model').forEach(e=>e.remove());
+   const item=catalogue?.devices[key(row.dataset.user)];
+   if(show.checked&&item?.icon)row.prepend(image(item.icon));
+   if(item?.device)row.querySelector('.fc-user-top')?.after(make('span','pt-model',item.device))
+  }
+  detail.querySelector('.pt-assign')?.remove();
+  const id=detail.querySelector('[data-rm-detail]')?.dataset.rmDetail||users.querySelector('[aria-pressed=true]')?.dataset.user;
+  if(id&&show.checked){
+   const item=catalogue?.devices[key(id)];
+   const b=make('button','fc-button pt-assign',item?.device||'Выбрать иконку');
+   if(item?.icon)b.prepend(image(item.icon));
+   b.onclick=()=>open(key(id));detail.querySelector('h3')?.after(b)
+  }
+  users.dispatchEvent(new Event('pt-ready'))
+ }
+ if(users&&protocol){
+  const observer=new MutationObserver(records=>{
+   if(records.some(r=>[...r.addedNodes,...r.removedNodes].some(n=>!n.classList?.contains('pt-assign'))))decorate()
+  });
+  observer.observe(users,{childList:true});observer.observe(detail,{childList:true});
+  refresh().catch(e=>{decorate();$('#pt-library').textContent='Иконки · повторить загрузку';$('#pt-library').title=e.message})
+ }
+ function setBusy(flag){
+  busy=flag;
+  pack.querySelectorAll('button,input,select').forEach(b=>b.disabled=flag)
+ }
+ pack.oncancel=e=>{if(busy)e.preventDefault()};
+ function grid(){
+  const list=$('#pt-grid');list.replaceChildren();
+  const q=$('#pt-search').value.toLowerCase().trim();
+  const filter=$('#pt-kind').value;
+  const items=catalogue.icons.filter(i=>i.name.toLowerCase().includes(q)&&(!filter||(filter==='custom')===!i.stock));
+  if(target&&!q)items.unshift({id:'',name:'Без иконки',stock:true});
+  for(const item of items){
+   const cell=make('div','pt-cell'),b=make(target?'button':'div','pt-tile');
+   if(item.id)b.append(image(item.id));else b.append(make('span','pt-none','∅'));
+   b.append(make('span','',item.name));cell.append(b);
+   if(target){
+    b.setAttribute('aria-pressed',String(item.id===pick));
+    b.onclick=()=>{pick=item.id;list.querySelector('[aria-pressed=true]')?.setAttribute('aria-pressed','false');b.setAttribute('aria-pressed','true')}
+   }else if(!item.stock){
+    const remove=make('button','fc-button','Удалить');
+    remove.onclick=()=>{if(confirm('Удалить «'+item.name+'» и снять эту иконку с устройств?'))commit({remove:item.id})};
+    cell.append(remove)
+   }
+   list.append(cell)
+  }
+  if(!items.length)list.textContent='Нет совпадений'
+ }
+ function sync(){
+  const current=catalogue.devices[target];
+  pick=current?.icon||'';expected=current?.revision??null;model.value=current?.device||'';
+  grid()
+ }
+ async function open(id){
+  target=id;save.hidden=$('#pt-device-label').hidden=!id;
+  $('#pt-title').textContent=id?'Устройство · '+id:'Иконки устройств';
+  $('#pt-grid').replaceChildren();model.value='';$('#pt-search').value=$('#pt-kind').value='';
+  error.textContent='Загрузка…';pack.showModal();setBusy(true);
+  try{await refresh();sync();error.textContent='';$('#pt-library').textContent='Иконки устройств'}
+  catch(e){error.textContent=e.message}
+  finally{setBusy(false);if(!$('#pt-grid').childElementCount&&target)save.disabled=true}
+ }
+ async function commit(payload){
+  if(busy)return;
+  setBusy(true);error.textContent='Сохранение…';
+  let written=false;
+  try{
+   const result=await request('',JSON.stringify(payload));
+   if(!result.ok)throw Error('Сервер не подтвердил операцию');
+   written=true;await refresh();sync();
+   if(target)pack.close();else error.textContent='Удалено'
+  }catch(e){
+   if(e.status===409){
+    try{await refresh();sync()}catch{error.textContent='Конфликт. Откройте библиотеку заново.';return}
+   }
+   error.textContent=written?'Запись принята, но не удалось перечитать результат. Откройте карточку заново.':e.message
+  }finally{setBusy(false)}
+ }
+ save.onclick=()=>{
+  const old=catalogue.devices[target],patch={};
+  if((old?.icon||'')!==pick)patch.icon=pick;
+  if((old?.device||'')!==model.value.trim())patch.device=model.value.trim();
+  if(Object.keys(patch).length)commit({profile:target,patch,expected});else pack.close()
+ };
+ $('#pt-library').onclick=()=>{$('#pt-menu').close();open(null)};
+ $('#pt-search').oninput=$('#pt-kind').onchange=grid;
+ $('#pt-copy').onclick=async()=>{
+  const text=$('#pt-prompt');
+  try{await navigator.clipboard.writeText(text.value);error.textContent='Промпт скопирован'}
+  catch{text.select();error.textContent='Нажмите Ctrl+C для копирования'}
+ };
+ upload.onclick=()=>files.click();
+ async function add(batch){
+  if(busy||!batch.length)return;
+  setBusy(true);const errors=[];let last;
+  try{
+   for(const f of batch){
+    error.textContent='Загрузка '+f.name;
+    try{
+     if(f.size>2097152)throw Error('Размер больше 2 МиБ');
+     const name=f.name.replace(/\.[^.]*$/,'').slice(0,80);
+     const result=await request('/upload?name='+encodeURIComponent(name),f,/\.ico$/i.test(f.name)?'image/x-icon':f.type);
+     last=result.id
+    }catch(e){errors.push(f.name+' — '+e.message)}
+   }
+   await refresh();
+   if(last&&target)pick=last;
+   $('#pt-search').value=$('#pt-kind').value='';grid();
+   error.textContent=errors.join(' · ')||'Библиотека обновлена'
+  }catch(e){error.textContent=e.message}finally{files.value='';setBusy(false)}
+ }
+ files.onchange=()=>add([...files.files]);
+ pack.ondragover=e=>e.preventDefault();
+ pack.ondrop=e=>{e.preventDefault();add([...e.dataTransfer.files])}
+})();

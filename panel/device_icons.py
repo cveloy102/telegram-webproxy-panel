@@ -1,0 +1,121 @@
+"""Owner-only icon catalogue. Uploaded bytes never become static assets."""
+import hashlib
+import io
+import re
+import secrets
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+from flask import abort, jsonify, request, Response
+from PIL import Image, ImageOps
+
+ROOT = Path(__file__).parent / 'device-icons'
+STOCK = {p.stem: p for p in ROOT.glob('*.ico')}
+MAX_UPLOAD = 2 * 1024**2
+MAX_COUNT = 128
+MAX_STORAGE = 16 * 1024**2
+BASE = '/control/api/device-icons'
+TYPES = {'PNG': {'image/png'}, 'JPEG': {'image/jpeg'}, 'WEBP': {'image/webp'},
+         'ICO': {'image/x-icon', 'image/vnd.microsoft.icon', 'image/ico'}}
+
+
+def decode(raw, mime):
+    if not raw or len(raw) > MAX_UPLOAD:
+        raise ValueError('Размер файла должен быть от 1 байта до 2 МиБ.')
+    try:
+        with Image.open(io.BytesIO(raw), formats=list(TYPES)) as im:
+            if mime not in TYPES[im.format] or max(im.size) > 2048 or getattr(im, 'is_animated', False):
+                raise ValueError()
+            im.load()
+            image = ImageOps.exif_transpose(im).convert('RGBA')
+            image.thumbnail((256, 256), Image.Resampling.LANCZOS)
+            image.info.clear()
+            out = io.BytesIO()
+            image.save(out, 'PNG')
+            return out.getvalue()
+    except (OSError, ValueError, SyntaxError, EOFError, IndexError, KeyError, Image.DecompressionBombError) as exc:
+        raise ValueError('Нужен корректный статичный ICO, PNG, JPEG или WebP до 2048 × 2048 с верным типом файла.') from exc
+
+
+def register_icons(app, db, changed):
+    with closing(db()) as conn, conn:
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS pt_images(
+          id TEXT PRIMARY KEY, label TEXT NOT NULL, data BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS pt_devices(
+          profile TEXT PRIMARY KEY, device TEXT NOT NULL, icon TEXT NOT NULL, revision TEXT NOT NULL);
+        """)
+
+    @app.get(BASE)
+    def icon_index():
+        icons = [dict(id=k, name=k.replace('_',' '), stock=True) for k in sorted(STOCK)]
+        with closing(db()) as conn:
+            conn.execute('BEGIN')
+            icons.extend(dict(id=k, name=name) for k,name in conn.execute('SELECT id,label FROM pt_images'))
+            devices = {k:dict(device=d, icon=i, revision=r) for k,d,i,r in conn.execute(
+                'SELECT profile,device,icon,revision FROM pt_devices')}
+        return jsonify(icons=icons, devices=devices)
+
+    @app.get(BASE+'/<name>')
+    def icon_file(name):
+        if name in STOCK:
+            return Response(STOCK[name].read_bytes(), mimetype='image/x-icon')
+        with closing(db()) as conn:
+            row = conn.execute('SELECT data FROM pt_images WHERE id=?',(name,)).fetchone()
+        if not row:
+            abort(404)
+        return Response(row[0], mimetype='image/png')
+
+    @app.post(BASE+'/upload')
+    def icon_upload():
+        label = request.args.get('name','').strip()
+        if not 1 <= len(label) <= 80:
+            return jsonify(error='Название должно содержать от 1 до 80 символов.'),400
+        try:
+            data = decode(request.get_data(),request.mimetype)
+        except ValueError as exc:
+            return jsonify(error=str(exc)),400
+        key = 'img-'+hashlib.sha256(data).hexdigest()
+        with closing(db()) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if conn.execute('SELECT 1 FROM pt_images WHERE id=?',(key,)).fetchone():
+                return jsonify(id=key,duplicate=True)
+            count,total = conn.execute('SELECT count(*),coalesce(sum(length(data)),0) FROM pt_images').fetchone()
+            if count >= MAX_COUNT or total+len(data)>MAX_STORAGE:
+                return jsonify(error='Личная библиотека заполнена (128 файлов или 16 МиБ).'),413
+            conn.execute('INSERT INTO pt_images VALUES(?,?,?)',(key,label,data))
+        changed()
+        return jsonify(id=key),201
+
+    @app.post(BASE)
+    def icon_edit():
+        payload=request.get_json()
+        with closing(db()) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if set(payload)=={'remove'} and isinstance(payload['remove'],str):
+                key=payload['remove']
+                if not conn.execute('DELETE FROM pt_images WHERE id=?',(key,)).rowcount:
+                    return jsonify(error='Иконка уже удалена.'),409
+                conn.execute("UPDATE pt_devices SET icon='',revision=lower(hex(randomblob(16))) WHERE icon=?",(key,))
+            else:
+                if set(payload)!={'profile','patch','expected'}:
+                    abort(400)
+                key,patch,expected=payload['profile'],payload['patch'],payload['expected']
+                if (not isinstance(key,str) or not re.fullmatch(r'(?:tg|hy2|awg|qwdtt):[A-Za-z0-9_.:-]{1,128}',key)
+                    or not isinstance(patch,dict) or not patch or set(patch)-{'device','icon'}
+                    or any(not isinstance(v,str) or len(v)>96 for v in patch.values())
+                    or (expected is not None and not isinstance(expected,str))):
+                    abort(400)
+                row=conn.execute('SELECT device,icon,revision FROM pt_devices WHERE profile=?',(key,)).fetchone()
+                device,icon,revision=row or ('','',None)
+                if expected!=revision:
+                    return jsonify(error='Назначение изменено. Проверьте обновлённую карточку.'),409
+                device=patch.get('device',device).strip()
+                icon=patch.get('icon',icon)
+                if icon and icon not in STOCK and not conn.execute('SELECT 1 FROM pt_images WHERE id=?',(icon,)).fetchone():
+                    return jsonify(error='Иконка больше недоступна.'),409
+                conn.execute('INSERT OR REPLACE INTO pt_devices VALUES(?,?,?,?)',
+                             (key,device,icon,secrets.token_hex(16)))
+        changed()
+        return jsonify(ok=True)

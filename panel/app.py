@@ -29,7 +29,17 @@ USAGE = pathlib.Path(os.getenv('RELAY_USAGE', '/var/lib/tproxy-accounting/usage.
 monitoring = Monitor(DATA)
 HOST = CONFIG['host']
 PREFIX = '/control'
+from device_icons import BASE as ICON_API, MAX_UPLOAD, register_icons
+
+class PanelRequest(Flask.request_class):
+    @property
+    def max_content_length(self):
+        if self.path == ICON_API+'/upload' and self.method == 'POST':
+            return MAX_UPLOAD
+        return super().max_content_length
+
 app = Flask(__name__)
+app.request_class = PanelRequest
 app.secret_key = CONFIG['session_key']
 app.config.update(SESSION_COOKIE_NAME='relay_owner', SESSION_COOKIE_SECURE=True,
                   SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict',
@@ -88,6 +98,7 @@ def authorized():
     return session.get('owner') is True and bool(owner() and owner()['verified'])
 
 from hy2_routes import register as register_hysteria
+register_icons(app, db, backup_changed)
 register_hysteria(app,authorized,csrf)
 from awg_routes import register as register_amnezia
 register_amnezia(app,authorized,csrf)
@@ -133,7 +144,7 @@ def protect():
     if request.method=='POST' and request.path==PREFIX+'/login' and phase in ('freezing','resuming'):
         return 'Перенос выполняется. Дождись завершения и повтори вход.',409
     if request.method=='POST' and request.path.startswith(PREFIX+'/api/'):
-        if not isinstance(request.get_json(silent=True),dict):abort(400)
+        if request.path!=ICON_API+'/upload' and not isinstance(request.get_json(silent=True),dict):abort(400)
 
 @app.teardown_request
 def release_migration_guard(error):
@@ -152,7 +163,7 @@ def headers(response):
     response.headers['Referrer-Policy']='same-origin'
     response.headers['X-Content-Type-Options']='nosniff'
     response.headers['X-Frame-Options']='DENY'
-    response.headers['Content-Security-Policy']="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    response.headers['Content-Security-Policy']="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
     response.headers['Permissions-Policy']='camera=(), microphone=(), geolocation=()'
     return response
 
@@ -459,7 +470,7 @@ def api_ack():
 
 @app.get(PREFIX+'/static/<path:name>')
 def assets(name):
-    if name not in ('updates.js','updates.css','panel.css','panel.js','monitor.js','monitor.css','hysteria.css','hysteria.js','amnezia.js','backups.js','backups.css','migration.js','cascade.js','cascade.css','svalka.js','svalka.css','buferturn.js','buferturn.css','qwdtt.js','favicon.svg','favicon.ico','apple-touch-icon.png'):
+    if name not in ('terminal.css','terminal.js','devices.js','inter-display-black.ttf','inter-medium.ttf','jetbrains-mono-medium.ttf','updates.js','updates.css','panel.css','panel.js','monitor.js','monitor.css','hysteria.css','hysteria.js','amnezia.js','backups.js','backups.css','migration.js','cascade.js','cascade.css','svalka.js','svalka.css','buferturn.js','buferturn.css','qwdtt.js','favicon.svg','favicon.ico','apple-touch-icon.png'):
         abort(404)
     return app.send_static_file(name)
 

@@ -9,7 +9,7 @@
 {%- endmacro %}
 <header class="fc-header">
   <span class="fc-logo" aria-hidden="true"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></span>
-  <div><div class="fc-brand">fsociety_</div><div class="fc-label">ПАНЕЛЬ УПРАВЛЕНИЯ</div></div>
+  <div><div class="fc-brand">Panel<b>TURN_</b></div><div class="fc-label">ПАНЕЛЬ УПРАВЛЕНИЯ</div></div>
   <div class="fc-credit"><span>powered by</span><strong>LENCHA_</strong></div>
   <div id="rm-cluster">
     <div class="rm-top" hidden>{{ server_picker() }}<span class="rm-link"></span></div>
@@ -26,12 +26,14 @@
       <span class="rm-net"><small>СЕТЬ · МБИТ/С</small><span>—</span></span><span aria-hidden="true">›</span>
     </button>
   </div>
+  <button type="button" class="fc-button pt-theme" aria-label="Сменить тему">◐</button>
   <form method="post" action="/control/logout" class="fc-logout"><input type="hidden" name="csrf" value="{{csrf}}"><button class="fc-button">Выйти</button></form>
 </header>
 <dialog id="rm-modal" aria-labelledby="rm-title">
   <button type="button" id="rm-close" aria-label="Закрыть">×</button>
   <h2 id="rm-title">Мониторинг</h2>
   {{ server_picker() }}
+  <div id="pt-tabs"><button type="button" aria-pressed="true">Обзор</button><button type="button">Сервер</button><button type="button">Службы</button></div>
   <div id="rm-body"></div>
   <div class="rm-link" hidden></div>
   <div id="rm-services"></div>

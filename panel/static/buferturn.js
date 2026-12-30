@@ -362,6 +362,13 @@
 
   nodes.retry.addEventListener('click', async () => {
     if (!ready || busy || !pending) return;
+    if (pending.id !== nodes.feed.value ||
+        (pending.code ? !haveLocalKey() : nodes['issue-mode'].value !== 'offline')) {
+      pending = null;
+      error('Лента или доступ изменились. Проверьте ключ и повторите выдачу.');
+      render();
+      return;
+    }
     const entry = pending, turn = generation;
     busy = true;
     error('');

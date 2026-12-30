@@ -3,6 +3,7 @@
 const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
 const protocol=({'/control/':'tg','/control/amnezia':'awg','/control/hysteria':'hy2','/control/qwdtt':'qwdtt'})[location.pathname]||'';
 const modal=$('#rm-modal'), dials=all('.rm-dial'), reduce=matchMedia('(prefers-reduced-motion: reduce)');
+let lastGood=0;
 let snapshot={}, exit=false, frame, current=[null,null,null], fetching=false;
 try{exit=sessionStorage.getItem('relay-monitor')==='exit'}catch{}
 const number=(n,d=1)=>Number.isFinite(n)?n.toLocaleString('ru-RU',{maximumFractionDigits:d}):'—';
@@ -63,6 +64,7 @@ function details(host){
  levels.map(([key,n,value])=>line(key,n==null?'—':value)+bar(n)).join('')+
  line('Сеть',traffic(host.net)+' Мбит/с')+'<h3>// Загрузка CPU за час</h3>'+chart(host.history,3600,100,snapshot.time);
  const rows=Object.entries(snapshot.labels||{}).filter(([id])=>host.services?.[id]);
+ if(!rows.length)$('#rm-services').textContent='Нет данных о службах';
  if(rows.length)$('#rm-services').innerHTML='<h3>// Службы</h3><table><thead><tr><th>Служба</th><th>CPU</th><th>RAM</th></tr></thead><tbody>'+rows.map(([id,name])=>{
   const [cpu,mem]=host.services[id];
   return '<tr><td>'+name+'</td><td>'+(cpu==null?'—':number(cpu)+'%')+'</td><td>'+number(mem/2**20,0)+' МиБ</td></tr>';
@@ -71,7 +73,16 @@ function details(host){
 function display(){
  const {cascade,rtt,down}=snapshot, enabled=!!cascade?.enabled;
  if(cascade&&!enabled)exit=false;
- const host=exit?snapshot.exit:snapshot.entry;
+ const stale=!snapshot.entry;
+ const host=exit?(down?null:snapshot.exit):snapshot.entry;
+ const alert=$('#pt-alert'),blocked=enabled&&down;
+ const age=lastGood?' Последние данные '+Math.floor((Date.now()-lastGood)/1000)+' с назад.':'';
+ alert.hidden=!(blocked||stale);
+ alert.textContent=blocked?'Туннель недоступен. Выход через каскад не подтверждён.'+age:stale?'Нет свежих данных мониторинга.'+age:'';
+ document.documentElement.classList.toggle('pt-outage',!!blocked);
+ const jump=$('.pt-cascade');
+ jump.textContent=blocked?'Каскад · обрыв':stale?'Каскад · нет данных':enabled?'Каскад ●':'Каскад';
+ jump.classList.toggle('rm-bad',!!blocked);
  const title=exit?'ВЫХОД · '+cascade?.name:'ВХОД · RU';
  $('.rm-top').hidden=!enabled;
  all('.rm-picker').forEach(p=>{
@@ -146,7 +157,14 @@ all('.rm-picker button').forEach(b=>b.onclick=()=>{
  try{sessionStorage.setItem('relay-monitor',exit?'exit':'entry')}catch{}
  display();
 });
-$('#rm-open').onclick=()=>{modal.showModal();details(exit?snapshot.exit:snapshot.entry)};
+$('#rm-open').onclick=()=>{modal.showModal();display()};
+const tabs=all('#pt-tabs button');
+function tab(i){
+ modal.dataset.view=String(i);
+ tabs.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)))
+}
+tabs.forEach((b,i)=>b.onclick=()=>tab(i));
+tab(0);
 $('#rm-close').onclick=()=>modal.close();
 async function refresh(){
  if(fetching||document.hidden)return;
@@ -154,7 +172,7 @@ async function refresh(){
  try{
   const resp=await fetch('/control/api/monitor?protocol='+protocol,{signal:AbortSignal.timeout(7000)});
   if(!resp.ok)throw Error();
-  snapshot=await resp.json();
+  snapshot=await resp.json();if(snapshot.entry&&!snapshot.down)lastGood=Date.now();
  }catch{snapshot={cascade:snapshot.cascade}}
  finally{fetching=false}
  display();userRates();

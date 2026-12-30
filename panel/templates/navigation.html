@@ -3,11 +3,14 @@
     <span class="fc-label fc-nav-label">Протоколы</span>
     <div class="fc-protocol-links">
     {% for path,label,detail in [('/control/','Telegram','WEB-прокси'),('/control/hysteria','Hysteria','VPN / Hysteria 2'),('/control/amnezia','AmneziaWG','VPN / AWG 3.1')]+([('/control/qwdtt','qWDTT','VPN / VK TURN')] if qwdtt_installed() else []) %}
-      <a class="fc-protocol" href="{{path}}"{% if request.path==path %} aria-current="page"{% endif %}><strong>{{label}}</strong><span>{{detail}}</span></a>
+      <a class="fc-protocol" href="{{path}}"{% if request.path==path %} aria-current="page"{% endif %}>{% include 'protocol.html' %}<strong>{{label}}</strong><span>{{detail}}</span></a>
     {% endfor %}
     </div>
   </nav>
-  <nav class="fc-management" aria-label="Управление сервером">
+  <a class="fc-button pt-cascade" href="/control/cascade">Каскад</a>
+  <button class="fc-button pt-menu" type="button" aria-haspopup="dialog">Управление ▾</button>
+  <dialog id="pt-menu" aria-label="Управление"><form method="dialog"><button class="fc-button pt-close" aria-label="Закрыть">×</button></form>
+  <nav class="fc-management"  aria-label="Управление сервером">
     <span class="fc-label fc-nav-label">Управление</span>
     <div class="fc-management-links">
       <a href="/control/cascade"{% if request.path=='/control/cascade' %} aria-current="page"{% endif %}>Каскад</a>
@@ -18,7 +21,22 @@
       {% if buferturn_installed() %}<a href="/control/buferturn"{% if request.path=='/control/buferturn' %} aria-current="page"{% endif %}>BuferTURN</a>{% endif %}
     </div>
   </nav>
+  <button class="fc-button" id="pt-library">Иконки устройств</button>
+  <label><input id="pt-show" type="checkbox" checked> Показывать иконки устройств</label>
+  <label>Значки протоколов <select id="pt-icons"><option value="color">Цветные</option><option value="mono">Одноцветные</option><option value="none">Скрыть</option></select></label>
+  </dialog>
 </div>
+<dialog id="pt-pack" aria-labelledby="pt-title">
+ <form method="dialog"><button class="fc-button pt-close" aria-label="Закрыть">×</button></form>
+ <h2 id="pt-title">Иконки устройств</h2>
+ <div class="fc-actions"><input type="search" id="pt-search" placeholder="Поиск иконки" aria-label="Поиск иконки"><button class="fc-button fc-primary" id="pt-upload">+ Загрузить</button><input id="pt-files" type="file" accept=".ico,.png,.jpg,.jpeg,.webp" multiple hidden></div>
+ <p class="fc-muted">ICO, PNG, JPEG или WebP · до 2 МиБ и 2048 × 2048. До 128 личных иконок, всего 16 МиБ после обработки.</p>
+ <details><summary>Как создать иконку в этом стиле?</summary><p>Замените [ОБЪЕКТ] названием устройства и отправьте промпт в генератор изображений. Сохраните квадратный PNG с прозрачным фоном.</p><textarea id="pt-prompt" readonly>{% include 'icon-prompt.txt' %}</textarea><button class="fc-button" id="pt-copy">Скопировать промпт</button></details>
+ <label id="pt-device-label">Модель устройства<input id="pt-device" maxlength="96"></label>
+ <select id="pt-kind" aria-label="Источник иконок"><option value="">Все иконки</option><option value="custom">Мои загрузки</option><option value="stock">Встроенные</option></select><div id="pt-grid"></div><div class="pt-foot"><div id="pt-error" role="status"></div><button id="pt-save" class="fc-button fc-primary">Применить</button></div>
+</dialog>
+<script defer src="/control/static/devices.js"></script>
+<div id="pt-alert" role="status" hidden></div>
 <link rel="stylesheet" href="/control/static/updates.css">
 <script defer src="/control/static/updates.js"></script>
 <div id="up-notice" hidden>
