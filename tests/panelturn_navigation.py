@@ -110,6 +110,12 @@ def run(root,baseline):
                 timing_ms=times,header_ms=paint,visible_immediately=sum(rects),same_header=same,median_ms=statistics.median(times))),flush=True)
             if not baseline:
                 assert docs==0 and same and all(rects),(docs,same,rects)
+                before_docs=sum(d=='document' for _,d in requests)
+                for i in range(10):
+                    for path in ('hysteria','amnezia','qwdtt','telegram'):change(path)
+                assert before_docs==sum(d=='document' for _,d in requests),'unexpected native route in stress'
+                assert pg.evaluate("window.__docCheck==='stable'&&window.__navHeader===document.querySelector('.fc-header')")
+                print('PASS 40 warm route repetitions',flush=True)
                 delay_state[0]=True
                 visual_navigation(pg,base)
                 delay_state[0]=False
