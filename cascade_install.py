@@ -119,6 +119,20 @@ After=relay-cascade.service
 
 EXIT_DIR = Path('/opt/relay-cascade')
 SAMPLER_UNIT = '/etc/systemd/system/relay-exit-monitor.service'
+EXIT_UNIT = """[Unit]
+Description=Relay cascade exit WireGuard and NAT
+After=network-online.target nftables.service
+PartOf=nftables.service
+Wants=network-online.target
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/bin/python3 /opt/relay-cascade/cascade_install.py --apply-exit
+ExecStopPost=-/usr/sbin/ip link delete dev wg-cascade
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+"""
 
 
 def install_sampler(setup, source):
@@ -127,6 +141,8 @@ def install_sampler(setup, source):
     setup.write(SAMPLER_UNIT, '''[Unit]
 Description=Relay server resource sampler
 After=network.target relay-cascade-exit.service
+# Never start or restart the tunnel on a monitoring-only operation.
+Requisite=relay-cascade-exit.service
 PartOf=relay-cascade-exit.service
 [Service]
 DynamicUser=yes
@@ -148,7 +164,8 @@ IPAddressAllow=10.78.254.1/32
 CapabilityBoundingSet=
 AmbientCapabilities=
 [Install]
-WantedBy=multi-user.target
+# The exit already stops this sampler through PartOf; pull it in again on start.
+WantedBy=multi-user.target relay-cascade-exit.service
 ''', mode=0o644)
 
 
@@ -217,20 +234,7 @@ def install_exit(setup, source):
         shutil.copyfile(source / 'cascade_install.py', '/opt/relay-cascade/cascade_install.py')
         setup.write('/etc/sysctl.d/81-relay-cascade.conf', 'net.ipv4.ip_forward=1\n')
         setup.run('sysctl', '-w', 'net.ipv4.ip_forward=1')
-        setup.write('/etc/systemd/system/relay-cascade-exit.service', '''[Unit]
-Description=Relay cascade exit WireGuard and NAT
-After=network-online.target nftables.service
-PartOf=nftables.service
-Wants=network-online.target
-[Service]
-Type=oneshot
-RemainAfterExit=true
-ExecStart=/usr/bin/python3 /opt/relay-cascade/cascade_install.py --apply-exit
-ExecStopPost=-/usr/sbin/ip link delete dev wg-cascade
-UMask=0077
-[Install]
-WantedBy=multi-user.target
-''')
+        setup.write('/etc/systemd/system/relay-cascade-exit.service', EXIT_UNIT)
         install_sampler(setup, source)
         setup.run('systemctl', 'daemon-reload')
         setup.run('systemctl', 'enable', '--now', 'relay-cascade-exit','relay-exit-monitor')

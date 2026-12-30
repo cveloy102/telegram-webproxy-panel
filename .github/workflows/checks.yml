@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y nftables iproute2
+      - run: sudo apt-get update && sudo apt-get install -y nftables iproute2 wireguard-tools
       - run: sudo --preserve-env=GITHUB_ACTIONS /usr/bin/python3 tests/smoke_monitor_exit.py
       - if: failure()
         run: sudo journalctl -u relay-exit-monitor --no-pager -n 40
