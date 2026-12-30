@@ -15,6 +15,7 @@ import time
 from contextlib import ExitStack
 import panelturn_fixture as fixture
 from panelturn_flows import profiles, workflows
+from panelturn_controls import controls
 
 from playwright.sync_api import sync_playwright, expect
 from werkzeug.serving import make_server
@@ -76,6 +77,7 @@ def run(tmp, stack):
             pg.click('main form button')
             pg.goto(base)
             expect(pg.locator('#users .fc-user')).to_have_count(1)
+            controls(pg,base)
             profiles(pg,base)
             for zone in ('Asia/Omsk','America/Los_Angeles'):
                 c=browser.new_context(ignore_https_errors=True,timezone_id=zone,storage_state=ctx.storage_state())

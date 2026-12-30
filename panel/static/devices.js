@@ -24,8 +24,30 @@
   if(tag==='button')el.type='button';
   return el
  };
+ // This neutral bundled illustration is a display fallback, not an assignment.
+ // Read its bytes once per page (the authenticated catalogue is intentionally
+ // no-store); polling reconstructs rows but should not redownload it each time.
+ const defaultIcon='RJ-45';
+ let defaultArtwork;
+ function fallback(){
+  if(!defaultArtwork)defaultArtwork=fetch(url+'/'+defaultIcon,{signal:AbortSignal.timeout(10000)}).then(async response=>{
+   if(!response.ok)throw Error('default icon unavailable');
+   const blob=await response.blob();
+   return new Promise((ok,fail)=>{
+    const reader=new FileReader();reader.onload=()=>ok(reader.result);reader.onerror=fail;
+    reader.readAsDataURL(blob)
+   })
+  }).catch(reason=>{defaultArtwork=null;throw reason});
+  return defaultArtwork
+ }
  function image(id){
   const el=make('img','pt-image');
+  el.dataset.ptArtwork=id;
+  if(id===defaultIcon){
+   el.alt='';el.loading='lazy';
+   fallback().then(src=>{el.src=src}).catch(()=>{el.hidden=true});
+   return el
+  }
   el.alt='';el.loading='lazy';el.src=url+'/'+encodeURIComponent(id);
   el.onerror=()=>{el.hidden=true;if(el.parentElement)el.parentElement.title='Иконка недоступна'};
   return el
@@ -49,10 +71,14 @@
  function decorate(){
   if(!users||!protocol)return;
   for(const row of users.querySelectorAll('[data-user]')){
-   row.querySelectorAll('.pt-image,.pt-model').forEach(e=>e.remove());
-   const item=catalogue?.devices[key(row.dataset.user)];
-   if(show.checked&&item?.icon)row.prepend(image(item.icon));
-   if(item?.device)row.querySelector('.fc-user-top')?.after(make('span','pt-model',item.device))
+   const item=catalogue?.devices[key(row.dataset.user)], old=row.querySelector('.pt-image');
+   const id=show.checked?(item?.icon||defaultIcon):'';
+   if((old?.dataset.ptArtwork||'')!==id){old?.remove();if(id)row.prepend(image(id))}
+   const model=row.querySelector('.pt-model');
+   if((model?.textContent||'')!==(item?.device||'')){
+    model?.remove();
+    if(item?.device)row.querySelector('.fc-user-top')?.after(make('span','pt-model',item.device))
+   }
   }
   const previous=detail.querySelector('.pt-assign');
   const id=detail.querySelector('[data-rm-detail]')?.dataset.rmDetail||users.querySelector('[aria-pressed=true]')?.dataset.user;
@@ -62,7 +88,7 @@
    const same=previous?.dataset.ptProfile===profile;
    const b=same?previous:make('button','fc-button pt-assign');
    if(!same){previous?.remove();b.dataset.ptProfile=profile;heading.after(b)}
-   const label=item?.device||'Выбрать иконку',icon=item?.icon||'';
+   const label=item?.device||'Выбрать иконку',icon=item?.icon||defaultIcon;
    if(b.dataset.ptLabel!==label||b.dataset.ptIcon!==icon){
     b.textContent=label;if(icon)b.prepend(image(icon));
     b.dataset.ptLabel=label;b.dataset.ptIcon=icon
@@ -106,10 +132,10 @@
   const q=$('#pt-search').value.toLowerCase().trim();
   const filter=$('#pt-kind').value;
   const items=catalogue.icons.filter(i=>i.name.toLowerCase().includes(q)&&(!filter||(filter==='custom')===!i.stock));
-  if(target&&!q)items.unshift({id:'',name:'Без иконки',stock:true});
+  if(target&&!q)items.unshift({id:'',name:'По умолчанию · RJ-45',stock:true});
   for(const item of items){
    const cell=make('div','pt-cell'),b=make(target?'button':'div','pt-tile');
-   if(item.id)b.append(image(item.id));else b.append(make('span','pt-none','∅'));
+   b.append(image(item.id||defaultIcon));
    b.append(make('span','',item.name));cell.append(b);
    if(target){
     b.setAttribute('aria-pressed',String(item.id===pick));

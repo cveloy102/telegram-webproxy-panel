@@ -74,6 +74,38 @@ body,html{background:var(--bg);color:var(--text);margin:0}
 #fsociety-preview .fc .rm-speed{font-size:13px;font-weight:600;display:block;margin-top:7px}
 #fsociety-preview .fc .rm-down{color:var(--online)}
 #fsociety-preview .fc dialog{border:1px solid var(--divider);border-radius:19px;background:var(--card);color:var(--text);max-height:92dvh;max-width:96vw;overscroll-behavior:contain}
+/* Compact centred forms, as in the approved prototype. Never loosen the
+   inherited 480/520px max-width into a viewport-wide form. */
+#fsociety-preview .fc #dialog{box-sizing:border-box;width:min(540px,calc(100vw - 32px));max-width:100%;margin:auto;padding:clamp(16px,3vw,24px);max-height:calc(100dvh - 32px);overflow:auto}
+#fsociety-preview .fc #dialog :is(textarea,select,input:not([type=checkbox])){max-width:100%;box-sizing:border-box}
+#fsociety-preview .fc #dialog img{max-width:100%;height:auto}
+#fsociety-preview .fc #dialog #qr{width:min(230px,100%);height:auto}
+#fsociety-preview .fc #pt-menu{box-sizing:border-box;width:min(430px,calc(100vw - 32px));max-width:100%;margin:auto;overflow:auto}
+#fsociety-preview .fc #pt-menu .pt-device-switch{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:44px;cursor:pointer}
+#fsociety-preview .fc #pt-show{appearance:none;display:inline-grid;align-items:center;flex:none;width:36px;height:22px;min-height:0;margin:0;padding:2px;border:1px solid var(--switch-border);border-radius:999px;background:var(--switch-off);cursor:pointer}
+#fsociety-preview .fc #pt-show:before{content:'';width:16px;height:16px;border-radius:50%;background:var(--thumb-off)}
+#fsociety-preview .fc #pt-show:checked{background:var(--online);border-color:var(--online)}
+#fsociety-preview .fc #pt-show:checked:before{justify-self:end;background:var(--bg)}
+@media(forced-colors:active){#fsociety-preview .fc #pt-show{appearance:auto}#fsociety-preview .fc #pt-show:before{content:none}}
+/* The AWG card and its independent speed action are siblings, never nested buttons. */
+#fsociety-preview .pt-awg-row{--pt-indent:16px;min-width:0;background:var(--card);border:1px solid var(--divider);border-radius:15px}
+#fsociety-preview .pt-awg-row:has(.pt-image){--pt-indent:100px}
+#fsociety-preview .pt-awg-row:has(>[data-user][hidden]){display:none}
+#fsociety-preview .pt-awg-row:has(>.fc-user[aria-pressed=true]){border-color:var(--accent);background:var(--plate)}
+#fsociety-preview .fc .pt-awg-row>.fc-user{box-shadow:none;border:0;background:transparent;padding:12px 14px 6px var(--pt-indent);min-height:0}
+#fsociety-preview .fc .pt-awg-row>.fc-user:has(.pt-image){min-height:76px}
+#fsociety-preview .pt-awg-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px 10px;padding:0 12px 10px var(--pt-indent)}
+#fsociety-preview .fc .pt-awg-foot .rm-speed{margin:0;font-size:12px}
+#fsociety-preview .fc .pt-speed-chip{border-radius:8px;min-height:32px;padding:5px 9px;background:var(--bg);color:var(--text);font-size:12px}
+#fsociety-preview .fc .pt-speed-chip:hover{border-color:var(--accent)}
+#fsociety-preview .fc .pt-speed-line{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;color:var(--muted)}
+#fsociety-preview .fc #rm-speed-form{gap:12px}
+#fsociety-preview .fc #rm-speed-form label:has(input[type=checkbox]){min-height:40px}
+#fsociety-preview .fc #rm-speed-form input[type=checkbox]{min-height:0;flex:none;margin:0}
+#fsociety-preview .fc #rm-speed-form .rm-presets{display:flex;flex-wrap:wrap;gap:5px}
+#fsociety-preview .fc #rm-speed-form button[data-rate][aria-pressed=true]{border-color:var(--accent)}
+@media(max-width:880px){#fsociety-preview .pt-awg-row:has(.pt-image){--pt-indent:68px}#fsociety-preview .fc .pt-awg-row>.fc-user:has(.pt-image){min-height:62px}}
+@media(pointer:coarse){#fsociety-preview .fc .pt-speed-chip{min-height:44px}}
 dialog::backdrop{background:var(--backdrop)}
 #pt-menu{width:min(390px,94vw);padding:20px}
 #fsociety-preview #pt-menu :is(.fc-management,.fc-management-links){display:grid;gap:6px;margin-bottom:10px;min-width:0}
