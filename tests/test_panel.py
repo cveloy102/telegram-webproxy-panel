@@ -455,17 +455,20 @@ class PanelTests(unittest.TestCase):
             os.environ.pop('RELAY_BUFER_SOCKET',None)
             direct=self.client.get(route,base_url=url)
             self.assertEqual(direct.headers.get(header),'file-v1')
-            self.assertTrue(direct.headers['Location'].endswith('/control/?next=/control/buferturn'))
+            self.assertEqual(direct.headers['Location'],'/control/')
             with patch.dict(os.environ,{'RELAY_BUFER_ADDRESS':'https://manual.example.com'}):
                 direct=self.client.get(route,base_url=url)
                 self.assertEqual(direct.headers.get(header),'manual')
+                self.assertEqual(direct.headers['Location'],'/control/')
                 self.assertNotIn('manual.example.com',direct.text)
                 forwarded=self.client.get(route,base_url=url,headers={'X-Forwarded-For':'127.0.0.1'})
                 self.assertNotIn(header,forwarded.headers)
+                self.assertEqual(forwarded.headers['Location'],'/control/?next=/control/buferturn')
                 other_prefix=self.client.get(route,base_url=url,headers={'X-Forwarded-Proto':'https'})
                 self.assertNotIn(header,other_prefix.headers)
                 remote=self.client.get(route,base_url=url,environ_overrides={'REMOTE_ADDR':'192.0.2.30'})
                 self.assertNotIn(header,remote.headers)
+                self.assertEqual(remote.headers['Location'],'/control/?next=/control/buferturn')
 
     def test_buferturn_owner_routes_and_digest_only_contract(self):
         from unittest.mock import patch

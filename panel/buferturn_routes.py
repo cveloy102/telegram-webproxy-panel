@@ -153,6 +153,9 @@ def register(app, authorized, csrf):
             # Loopback-only deployment probe: confirm the running worker, not
             # its files on disk. Report the mode only, never addresses or values.
             if peer in local and request.remote_addr in local and not forwarded:
+                # The existing local installer checks both the exact redirect
+                # Location and mode header. Browser/forwarded requests keep next.
+                response = redirect("/control/")
                 override = any(key in os.environ for key in ("RELAY_BUFER_ADDRESS", "RELAY_BUFER_SOCKET"))
                 response.headers["X-Relay-Bufer-Config"] = "manual" if override else "file-v1"
             return response
