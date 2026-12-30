@@ -102,6 +102,22 @@ def run(root,baseline):
                     if os.environ.get('PANELTURN_SCREENSHOT_DIR') and w in (1440,390):
                         out=Path(os.environ['PANELTURN_SCREENSHOT_DIR']);out.mkdir(parents=True,exist_ok=True)
                         pg.locator('.fc-header').screenshot(path=str(out/f'header-{w}.png'))
+                # Management routes intentionally retain native form lifecycles.
+                # Their very first server response must already carry the live
+                # header (no blank shell awaiting the delayed telemetry API).
+                pg.set_viewport_size(dict(width=1280,height=900))
+                for path in ('cascade','backups','migration','updates','svalka','buferturn'):
+                    pg.click('.pt-menu')
+                    target=base+path
+                    with pg.expect_response(lambda r:r.url==target and r.request.resource_type=='document') as initial:
+                        pg.locator('#pt-menu a[href="/control/'+path+'"]').click()
+                    html=initial.value.text()
+                    assert 'id="rm-cluster"' in html and ('>12%</b>' in html or '>34%</b>' in html),path
+                    expect(pg.locator('#rm-open')).to_be_visible()
+                    expect(pg.locator('#rm-open .rm-dial').first.locator('b')).to_have_text(re.compile(r'^(12|34)%$'))
+                pg.locator('.fc-protocol[href="/control/hysteria"]').click()
+                expect(pg.locator('.fc-protocol[aria-current]')).to_have_attribute('href','/control/hysteria')
+                print('PASS: six management pages native with fresh telemetry in initial HTML',flush=True)
                 pg.reload();expect(pg.locator('.fc-protocol[aria-current]')).to_have_attribute('href','/control/hysteria')
                 ctx.clear_cookies();pg.locator('a.fc-protocol[href="/control/amnezia"]').evaluate('e=>e.click()')
                 expect(pg.locator('[name=password]')).to_be_visible()

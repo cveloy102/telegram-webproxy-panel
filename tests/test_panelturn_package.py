@@ -13,7 +13,7 @@ STATIC = PANEL / 'static'
 class PanelturnPackage(unittest.TestCase):
     def test_assets_and_font_licenses_in_installed_tree(self):
         for name in ('templates/protocol.html', 'templates/icon-prompt.txt', 'device_icons.py',
-                     'release.pub', 'static/terminal.css', 'static/terminal.js', 'static/presentation.js',
+                     'release.pub', 'static/terminal.css', 'static/terminal.js', 'static/presentation.js', 'static/navigation.js',
                      'static/OFL-Inter.txt', 'static/OFL-JetBrainsMono.txt', 'static/devices.js'):
             with self.subTest(name=name):
                 self.assertGreater((PANEL / name).stat().st_size, 0)

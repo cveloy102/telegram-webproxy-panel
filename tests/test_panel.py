@@ -521,6 +521,24 @@ class PanelTests(unittest.TestCase):
             self.assertEqual(result.status_code,503)
             self.assertNotIn('ct2.fake',result.text)
 
+    def test_header_bootstrap_never_breaks_panel_on_invalid_metrics(self):
+        import app
+        from flask import render_template
+        from unittest.mock import patch
+        malformed={'cascade':{'enabled':True},'rtt':float('nan'),
+                   'entry':{'cpu':'stale','ram':[1],'disk':[1,0],'net':['secret-like text',1]},
+                   'exit':{'cpu':float('inf'),'ram':{'bad':1},'disk':[3,2],'net':[-1,0]}}
+        cases=[(malformed,None),(['invalid'],None),(None,ValueError('broken sample'))]
+        with app.app.test_request_context('/control/',headers={'Cookie':'pt-monitor-role=exit'}):
+            for value,error in cases:
+                with self.subTest(value=value),patch.object(app.monitoring,'snapshot',return_value=value,side_effect=error):
+                    safe=app.monitor_header()
+                    self.assertNotIn('entry',safe)
+                    self.assertNotIn('exit',safe)
+                    header=render_template('header.html',csrf='fixture')
+                    self.assertIn('rm-cluster',header)
+                    self.assertNotIn('secret-like text',header)
+
     def test_only_build_named_assets_are_immutable(self):
         import app
         url='https://proxy.example.com'

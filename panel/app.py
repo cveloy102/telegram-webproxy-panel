@@ -6,6 +6,7 @@ import hmac
 import io
 import ipaddress
 import json
+import math
 import os
 import pathlib
 import secrets
@@ -47,6 +48,11 @@ def ui_build_id():
     for name in sorted(UI_ASSETS):
         digest.update(name.encode()+b'\0')
         digest.update(hashlib.sha256((pathlib.Path(app.static_folder)/name).read_bytes()).digest())
+    # A template-only deployment may also change the mounted DOM contract.
+    templates = pathlib.Path(app.root_path)/app.template_folder
+    for template in sorted(templates.glob('*.html')):
+        digest.update(('template/'+template.name).encode()+b'\0')
+        digest.update(hashlib.sha256(template.read_bytes()).digest())
     return digest.hexdigest()[:20]
 
 UI_BUILD = ui_build_id()
@@ -55,12 +61,37 @@ app.jinja_env.globals['ui_build'] = UI_BUILD
 def monitor_header():
     # Same sampler and 16s freshness rule as the API; no helper RPC or network.
     # Do not embed histories, services, profiles or their addresses in markup.
-    snapshot = monitoring.snapshot(None)
-    boot = {k:snapshot[k] for k in ('cascade','rtt','down','time') if k in snapshot}
+    try:
+        snapshot = monitoring.snapshot(None)
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):
+        return {'cascade':{'unknown':True}}
+    if not isinstance(snapshot,dict):
+        return {'cascade':{'unknown':True}}
+    def number(value, upper=10**18):
+        return type(value) in (int,float) and 0<=value<=upper and math.isfinite(value)
+
+    def pair(values, usage=False):
+        if not isinstance(values,(list,tuple)) or len(values)!=2 or not all(number(v) for v in values):
+            return None
+        if usage and (not 0<=values[0]<=values[1] or values[1]<=0):
+            return None
+        return list(values)
+
+    cascade=snapshot.get('cascade')
+    if not isinstance(cascade,dict) or cascade.get('unknown') or type(cascade.get('enabled')) is not bool:
+        cascade={'unknown':True}
+    else:
+        name=cascade.get('name')
+        cascade={'enabled':cascade['enabled'],'name':name[:60] if isinstance(name,str) and name else 'Выход'}
+    rtt=snapshot.get('rtt')
+    boot={'cascade':cascade, 'down':snapshot.get('down') is True, 'rtt':rtt if number(rtt) else None}
+    if number(snapshot.get('time')):boot['time']=snapshot['time']
     for node in ('entry','exit'):
         host = snapshot.get(node)
-        if isinstance(host,dict):
-            boot[node] = {k:host.get(k) for k in ('cpu','ram','disk','net')}
+        if isinstance(host,dict) and (node=='entry' or cascade.get('enabled') and not boot['down']):
+            safe={'cpu':host['cpu'] if number(host.get('cpu'),100) else None,
+                  'ram':pair(host.get('ram'),True),'disk':pair(host.get('disk'),True),'net':pair(host.get('net'))}
+            if any(value is not None for value in safe.values()):boot[node]=safe
     return boot
 
 app.jinja_env.globals['monitor_header'] = monitor_header
