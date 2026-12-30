@@ -6,6 +6,16 @@
  const url='/control/api/device-icons', csrf=$('meta[name=csrf]').content;
  const show=$('#pt-show'), save=$('#pt-save'), upload=$('#pt-upload'), files=$('#pt-files'), model=$('#pt-device');
  let catalogue=null, target=null, pick='', expected=null, busy=false, generation=0;
+ let keyboard=false, opener=null, focusedAssignment=null;
+ const visible=el=>el?.isConnected&&!el.closest('dialog:not([open])')&&el.getClientRects().length>0;
+ // Periodic protocol renders recreate the card. Remember only an actual
+ // keyboard-focused assignment, never a mouse selection or a different profile.
+ document.addEventListener('keydown',()=>{keyboard=true},true);
+ document.addEventListener('pointerdown',()=>{keyboard=false;focusedAssignment=null},true);
+ document.addEventListener('focusin',e=>{
+  if(keyboard&&e.target.matches?.('.pt-assign'))focusedAssignment=e.target;
+  else if(e.target!==document.body)focusedAssignment=null
+ },true);
  try{show.checked=localStorage.getItem('pt-devices')!=='off'}catch{}
  show.onchange=()=>{try{localStorage.setItem('pt-devices',show.checked?'on':'off')}catch{}decorate()};
  const key=id=>protocol+':'+id;
@@ -44,14 +54,26 @@
    if(show.checked&&item?.icon)row.prepend(image(item.icon));
    if(item?.device)row.querySelector('.fc-user-top')?.after(make('span','pt-model',item.device))
   }
-  detail.querySelector('.pt-assign')?.remove();
+  const previous=detail.querySelector('.pt-assign');
   const id=detail.querySelector('[data-rm-detail]')?.dataset.rmDetail||users.querySelector('[aria-pressed=true]')?.dataset.user;
-  if(id&&show.checked){
-   const item=catalogue?.devices[key(id)];
-   const b=make('button','fc-button pt-assign',item?.device||'Выбрать иконку');
-   if(item?.icon)b.prepend(image(item.icon));
-   b.onclick=()=>open(key(id));detail.querySelector('h3')?.after(b)
-  }
+  const heading=detail.querySelector('h3');
+  if(id&&show.checked&&heading){
+   const profile=key(id),item=catalogue?.devices[profile];
+   const same=previous?.dataset.ptProfile===profile;
+   const b=same?previous:make('button','fc-button pt-assign');
+   if(!same){previous?.remove();b.dataset.ptProfile=profile;heading.after(b)}
+   const label=item?.device||'Выбрать иконку',icon=item?.icon||'';
+   if(b.dataset.ptLabel!==label||b.dataset.ptIcon!==icon){
+    b.textContent=label;if(icon)b.prepend(image(icon));
+    b.dataset.ptLabel=label;b.dataset.ptIcon=icon
+   }
+   b.onclick=e=>open(profile,e);
+   if(focusedAssignment&&!focusedAssignment.isConnected){
+    const sameProfile=focusedAssignment.dataset.ptProfile===profile;
+    focusedAssignment=null;
+    if(sameProfile&&keyboard&&!pack.open&&document.activeElement===document.body&&visible(b))b.focus({preventScroll:true})
+   }
+  }else{previous?.remove();focusedAssignment=null}
   users.dispatchEvent(new Event('pt-ready'))
  }
  if(users&&protocol){
@@ -66,6 +88,19 @@
   pack.querySelectorAll('button,input,select').forEach(b=>b.disabled=flag)
  }
  pack.oncancel=e=>{if(busy)e.preventDefault()};
+ pack.addEventListener('close',()=>{
+  const origin=opener;opener=null;
+  if(!origin||!keyboard||pack.open)return;
+  // A library launched from the closed management menu returns to its visible
+  // menu trigger. A profile picker returns to the current button for that ID.
+  const button=origin.profile?detail?.querySelector('.pt-assign'):$('.pt-menu');
+  if(!visible(button)||origin.profile&&button.dataset.ptProfile!==origin.profile)return;
+  const active=document.activeElement;
+  // Do not steal focus from another control or dialog opened in the meantime.
+  if(active===button)return;
+  if(active===document.body||active===origin.node||pack.contains(active)||
+     origin.profile&&active?.classList.contains('pt-detail-close'))button.focus({preventScroll:true})
+ });
  function grid(){
   const list=$('#pt-grid');list.replaceChildren();
   const q=$('#pt-search').value.toLowerCase().trim();
@@ -93,7 +128,9 @@
   pick=current?.icon||'';expected=current?.revision??null;model.value=current?.device||'';
   grid()
  }
- async function open(id){
+ async function open(id,event){
+  opener={profile:id,node:event?.currentTarget};
+  if(event?.detail===0)keyboard=true;
   target=id;save.hidden=$('#pt-device-label').hidden=!id;
   $('#pt-title').textContent=id?'Устройство · '+id:'Иконки устройств';
   $('#pt-grid').replaceChildren();model.value='';$('#pt-search').value=$('#pt-kind').value='';
@@ -124,7 +161,7 @@
   if((old?.device||'')!==model.value.trim())patch.device=model.value.trim();
   if(Object.keys(patch).length)commit({profile:target,patch,expected});else pack.close()
  };
- $('#pt-library').onclick=()=>{$('#pt-menu').close();open(null)};
+ $('#pt-library').onclick=e=>{$('#pt-menu').close();open(null,e)};
  $('#pt-search').oninput=$('#pt-kind').onchange=grid;
  $('#pt-copy').onclick=async()=>{
   const text=$('#pt-prompt');
