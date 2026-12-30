@@ -16,6 +16,7 @@ from contextlib import ExitStack
 import panelturn_fixture as fixture
 from panelturn_flows import profiles, workflows
 from panelturn_controls import controls
+from panelturn_management_races import management_races
 from panelturn_icon_geometry import icon_geometry
 from panelturn_layout import protocol_header_geometry, migration_geometry
 from panelturn_cascade_led import cascade_led
@@ -241,6 +242,7 @@ def run(tmp, stack):
                     expect(pg.locator('#rm-body')).to_contain_text('34%')
                     pg.keyboard.press('Escape')
             print('PASS: stale/no-exit/down/disabled/unknown/healthy sample, two-tab icon conflict',flush=True)
+            management_races(browser,base,ctx.storage_state())
             cascade_led(pg,base,st)
             workflows(pg,base,st)
             # A signed-out deep link returns to the same explicit protocol
