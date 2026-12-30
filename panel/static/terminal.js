@@ -41,7 +41,9 @@
   const users=$('#users');
   if(!users)return;
   const search=document.createElement('input');
-  search.type='search';search.placeholder='Имя, устройство, группа или IP';search.setAttribute('aria-label','Поиск клиентов');
+  search.type='search';search.placeholder=location.pathname==='/control/amnezia'?'Имя, устройство или IP':
+     location.pathname==='/control/qwdtt'?'Имя или устройство':'Имя, устройство или группа';
+  search.setAttribute('aria-label','Поиск клиентов');
   const filter=document.createElement('select');filter.setAttribute('aria-label','Статус клиента');
   const options=[['all','Все'],['online','Онлайн'],['offline','Офлайн'],['paused','На паузе']];
   if(location.pathname!=='/control/')options.push(['soon','До 7 дней']);
