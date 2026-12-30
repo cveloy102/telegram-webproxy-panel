@@ -10,6 +10,17 @@
  const routeStyle=new Map([['hysteria','hysteria'],['amnezia','hysteria'],['qwdtt','hysteria'],
   ['cascade','cascade'],['backups','backups'],['svalka','svalka'],['buferturn','buferturn']]);
  const styleNames=new Set(routeStyle.values());
+ // Per-transition state, shared once with the relevant mounted module.
+ const initialState=new Map([
+  ['panel',['/control/api/state','#new']],['hysteria',['/control/api/hy2/state','#new']],
+  ['amnezia',['/control/api/awg/state','#new']],['qwdtt',['/control/api/qwdtt/state','#new']],
+  ['cascade',['/control/api/cascade/state','#cascade-config']],
+  ['backups',['/control/api/backup/state','#backup-settings']],
+  ['migration',['/control/api/migration/state','#migration-form']],
+  ['updates',['/control/api/updates','#up-page']],
+  ['svalka',['/control/api/svalka/state','#svalka-create']],
+  ['buferturn',['/control/api/buferturn/state','#bt-issue']]
+ ]);
  const common=['monitor','devices','presentation','updates','terminal'];
  const definitions=new Map(), loads=new Map();
  const build=document.querySelector('meta[name=pt-build]').content;
@@ -18,9 +29,13 @@
  let navIndex=0;
  const historyKey='panelturn-route-index';
  const setIndex=index=>history.replaceState({...history.state,[historyKey]:index},'',location.href);
+ const clearPending=()=>{
+   const r=currentRoot();r?.querySelector('.fc-navigation')?.removeAttribute('aria-busy');
+   r?.querySelectorAll('.fc-protocol.pt-pending').forEach(el=>el.classList.remove('pt-pending'));
+ };
  // A mounted route owns its DOM, events and polling. Late responses may only
  // touch its detached subtree, never a new profile with the same element IDs.
- function lifetime(root){
+ function lifetime(root,prepared=new Map(),cancelPreparation=()=>{}){
   const stop=new AbortController(), timers=new Set(), intervals=new Set(), observers=[], cleanup=[], guards=[];
   const listen=(target,type,fn,opts={})=>target.addEventListener(type,fn,{
     ...(typeof opts==='boolean'?{capture:opts}:opts),signal:stop.signal
@@ -47,11 +62,19 @@
    fetch:(input,options={})=>{
     if(stop.signal.aborted)return Promise.reject(new DOMException('Left screen','AbortError'));
     const method=(options.method||'GET').toUpperCase(), writing=method!=='GET'&&method!=='HEAD';
-    if(writing)ctx.writes++;
+    if(writing){ctx.writes++;ctx.revision++}
+    if(!writing&&typeof input==='string'&&prepared.has(input)){
+      const read=prepared.get(input);prepared.delete(input);
+      return read.then(result=>{
+       if(stop.signal.aborted)throw new DOMException('Left screen','AbortError');
+       if(result.error)throw result.error;
+       return result.response;
+      });
+    }
     const combined=options.signal&&AbortSignal.any?AbortSignal.any([options.signal,stop.signal]):options.signal||stop.signal;
     return window.fetch(input,{...options,signal:combined}).finally(()=>{if(writing)ctx.writes--});
    },
-   writes:0,dispose(){for(const fn of cleanup)try{fn()}catch{}stop.abort();for(const t of timers)clearTimeout(t);
+   revision:0,writes:0,dispose(){for(const fn of cleanup)try{fn()}catch{}stop.abort();cancelPreparation();prepared.clear();for(const t of timers)clearTimeout(t);
     for(const t of intervals)clearInterval(t);for(const ob of observers)ob.disconnect()}
   };
   listen(root,'input',()=>ctx.edits++);
@@ -60,9 +83,9 @@
   return ctx;
  }
  const currentRoot=()=>document.querySelector('#fsociety-preview>.fc');
- function mount(){
+ function mount(prepared,cancelPreparation){
   const root=currentRoot()||document;
-  scope=lifetime(root);
+  scope=lifetime(root,prepared,cancelPreparation);
   for(const name of new Set([routes.get(active),...common])){
    if(name&&definitions.has(name))definitions.get(name)(scope);
   }
@@ -97,10 +120,39 @@
   const reason=scope.leaveReason()||(currentRoot()?.querySelector('dialog[open]:not(#pt-menu)')?'Есть открытое окно. Закрыть его и перейти в другой раздел?':'');
   return !reason||confirm(reason);
  }
+ function prepare(key,root,ctrl){
+   const reads=new Map();
+   const entry=initialState.get(key);
+   if(!entry||!root.querySelector(entry[1]))return {reads,ready:Promise.resolve()};
+   function read(path,timeout=15000){
+    const signal=AbortSignal.any?AbortSignal.any([ctrl.signal,AbortSignal.timeout(timeout)]):ctrl.signal;
+    // Keep the actual HTTP status and JSON parsing errors consumed by existing
+    // API clients. This map belongs to exactly one navigation; its entries are
+    // shared once with the mounted scope, then discarded.
+    const job=window.fetch(path,{cache:'no-store',credentials:'same-origin',signal}).then(async response=>{
+     let data,error;try{data=await response.json()}catch(e){error=e}
+     response.json=()=>error?Promise.reject(error):Promise.resolve(data);
+     return {response,data};
+    }).catch(error=>({error}));
+    reads.set(path,job);return job;
+   }
+   const state=read(entry[0],key==='buferturn'?9500:key==='updates'?12000:key==='svalka'?20000:15000);
+   const chain=state.then(result=>{
+    if(key==='amnezia'&&result.response?.ok&&result.data?.routing?.cascade_configured&&!ctrl.signal.aborted){
+     return read('/control/api/cascade/state',2500);
+    }
+   });
+   const icons=root.querySelector('#users')?read('/control/api/device-icons',20000):Promise.resolve();
+   // Slow or failing upstreams still open their standard error/loading UI
+   // after a bounded wait. On timeout, mount reuses the pending reads.
+   let timer;
+   return {reads,ready:Promise.race([Promise.all([chain,icons]),new Promise(ok=>timer=setTimeout(ok,2000))])
+     .finally(()=>clearTimeout(timer))};
+ }
  async function go(url,pop=false,targetIndex=null){
   const id=++seq;inflight?.abort();
   if(!allowLeave()){
-   currentRoot()?.querySelector('.fc-navigation')?.removeAttribute('aria-busy');
+   clearPending();
    if(pop)restoreHistory(targetIndex);
    return;
   }
@@ -109,9 +161,10 @@
   const root=currentRoot(), key=routes.get(url.pathname);
   const native=()=>pop?location.replace(url):location.assign(url);
   if(!root||!key||!routes.has(active)||!root.querySelector('.fc-protocol')){native();return}
-  root.querySelector('#pt-menu[open]')?.close();
-  const originalReason=scope.leaveReason(), editEpoch=scope.edits;
+  clearPending();root.querySelector('#pt-menu[open]')?.close();
+  const originalReason=scope.leaveReason(), editEpoch=scope.edits,previousRevision=scope.revision;
   root.querySelector('.fc-navigation')?.setAttribute('aria-busy','true');
+  root.querySelector('.fc-protocol[href="'+url.pathname+'"]')?.classList.add('pt-pending');
   try{
    const [r]=await Promise.all([
     window.fetch(url,{headers:{Accept:'text/html'},cache:'no-store',credentials:'same-origin',signal:ctrl.signal}),
@@ -123,13 +176,16 @@
    if(!incoming?.querySelector('#rm-cluster')||!csrf||csrf!==document.querySelector('meta[name=csrf]')?.content||
       next.querySelector('meta[name=pt-build]')?.content!==build||!definitions.has(key))throw Error('owner or revision changed');
    if(id!==seq||ctrl.signal.aborted)return;
+   const pending=prepare(key,incoming,ctrl);
+   await pending.ready;
+   if(id!==seq||ctrl.signal.aborted)return;
    // The old screen remains interactive while fresh HTML and modules arrive.
    // If work started or input changed while waiting, stay there; don't fall back
    // to a native load that would silently discard work or abort a mutation.
    const lateReason=scope.leaveReason();
-   if(scope.writes||scope.holds||root.querySelector('dialog[open]:not(#pt-menu)')||
+   if(scope.revision!==previousRevision||scope.writes||scope.holds||root.querySelector('dialog[open]:not(#pt-menu)')||
       scope.edits!==editEpoch||(lateReason&&lateReason!==originalReason)){
-    if(pop)restoreHistory(targetIndex);
+    ctrl.abort();if(pop)restoreHistory(targetIndex);
     return;
    }
    root.querySelector('#pt-menu[open]')?.close();
@@ -148,11 +204,12 @@
    if(!pop)history.pushState({[historyKey]:++navIndex},'',url);
    else if(Number.isInteger(targetIndex))navIndex=targetIndex;else setIndex(navIndex);
    document.title=next.title;active=url.pathname;
-   mount();
-   (incoming.querySelector('.fc-protocol[aria-current]')||incoming.querySelector('.fc-main h2'))?.focus({preventScroll:true});
+   mount(pending.reads,()=>ctrl.abort());
+   const focus=incoming.querySelector('.fc-protocol[aria-current]')||incoming.querySelector('.fc-main h2');
+   if(focus){if(focus.tagName==='H2')focus.tabIndex=-1;focus.focus({preventScroll:true})}
    window.scrollTo(0,0);
-  }catch(e){if(id===seq&&!ctrl.signal.aborted)native()}
-  finally{if(id===seq){inflight=null;currentRoot()?.querySelector('.fc-navigation')?.removeAttribute('aria-busy')}}
+  }catch(e){if(id===seq&&!ctrl.signal.aborted){ctrl.abort();native()}}
+  finally{if(id===seq){inflight=null;clearPending()}}
  }
  document.addEventListener('DOMContentLoaded',()=>{
   mount();
@@ -164,12 +221,12 @@
    if(url.origin!==location.origin||url.search||url.hash||!routes.has(url.pathname)||!routes.has(active)||!currentRoot()?.querySelector('.fc-protocol'))return;
    e.preventDefault();
    if(url.pathname!==active)void go(url);
-   else{++seq;inflight?.abort();currentRoot()?.querySelector('.fc-navigation')?.removeAttribute('aria-busy');currentRoot()?.querySelector('#pt-menu[open]')?.close()}
+   else{++seq;inflight?.abort();clearPending();currentRoot()?.querySelector('#pt-menu[open]')?.close()}
   });
   window.addEventListener('popstate',event=>{
    if(!routes.has(active)||!currentRoot()?.querySelector('.fc-protocol'))return;
    if(location.pathname!==active)void go(new URL(location.href),true,event.state?.[historyKey]);
-   else{++seq;inflight?.abort();currentRoot()?.querySelector('.fc-navigation')?.removeAttribute('aria-busy')}
+   else{++seq;inflight?.abort();clearPending()}
   });
  });
 })();

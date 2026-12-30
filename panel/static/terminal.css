@@ -346,3 +346,8 @@ dialog::backdrop{background:var(--backdrop)}
  #fsociety-preview .fc .rm-net{padding-left:4px}
  #fsociety-preview .fc .rm-net>span{display:grid;grid-auto-flow:row}
 }
+
+/* Keep the click target visibly pending without changing its size or shifting
+   the live card, and reserve the desktop scrollbar even on short pages. */
+html{scrollbar-gutter:stable}
+#fsociety-preview .fc-navigation[aria-busy=true] .fc-protocol.pt-pending{box-shadow:inset 0 0 0 1px var(--accent);cursor:progress}

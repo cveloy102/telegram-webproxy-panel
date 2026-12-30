@@ -8,6 +8,37 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright,expect
 from werkzeug.serving import make_server
 
+def visual_navigation(pg,base):
+    # This is the wide screen at the reported Windows scale. Observe actual
+    # painted frames, not only document/request counts.
+    pg.set_viewport_size(dict(width=2752,height=1152))
+    pg.wait_for_selector('#users [data-user]')
+    traces=pg.evaluate('''async paths=>{
+      const frame=()=>{
+        const header=document.querySelector('.fc-header').getBoundingClientRect();
+        return {page:location.pathname,x:header.x,w:document.documentElement.clientWidth,
+          rows:document.querySelectorAll('#users [data-user]').length}
+      };
+      const traces=[];
+      for(const path of paths){
+        const frames=[frame()],start=performance.now();
+        document.querySelector('a.fc-protocol[href="/control/'+path+'"]').click();
+        await new Promise(resolve=>{function tick(){
+          frames.push(frame());if(performance.now()-start<850)requestAnimationFrame(tick);else resolve()
+        }requestAnimationFrame(tick)});
+        traces.push({path,frames})
+      }
+      return traces
+    }''',['hysteria','qwdtt','telegram','amnezia','hysteria','qwdtt','telegram','amnezia'])
+    for trace in traces:
+        frames=trace['frames']
+        assert frames[-1]['page']=='/control/'+trace['path'],trace['path']
+        assert all(f['rows']>0 for f in frames),('blank painted protocol',trace['path'])
+        assert len({(f['x'],f['w']) for f in frames})==1,('horizontal jerk',trace['path'])
+    print('PASS: 8 slow-state paints, no empty frame or scrollbar shift',flush=True)
+    pg.set_viewport_size(dict(width=1440,height=900))
+
+
 def run(root,baseline):
     sys.path[:0]=[str(root/'panel'),str(root/'tests')]
     import panelturn_fixture as fixture
@@ -24,9 +55,13 @@ def run(root,baseline):
         from unittest.mock import patch
         stack.enter_context(patch.object(app.monitoring,'snapshot',sample))
         requests=[]
+        delay_state=[False]
+        state_paths={'/control/api/state','/control/api/hy2/state','/control/api/awg/state','/control/api/qwdtt/state'}
         @app.app.before_request
         def observe():
             requests.append((request.path,request.headers.get('Sec-Fetch-Dest','')))
+            if delay_state[0] and request.path in state_paths:
+                time.sleep(.30)
             if request.path.startswith('/control/api/monitor'):
                 time.sleep(.32) # reproduce the case in which telemetry is slower than HTML
         logging.getLogger('werkzeug').setLevel(logging.ERROR)
@@ -39,8 +74,8 @@ def run(root,baseline):
         app.HOST='127.0.0.1:'+str(srv.server_port);base='https://'+app.HOST+'/control/'
         Thread(target=srv.serve_forever,daemon=True).start();stack.callback(srv.shutdown)
         with sync_playwright() as pw:
-            browser=pw.chromium.launch(channel=os.getenv('PANELTURN_BROWSER','chrome') or None,headless=True)
-            ctx=browser.new_context(ignore_https_errors=True,viewport=dict(width=1440,height=900))
+            browser=pw.chromium.launch(channel=os.getenv('PANELTURN_BROWSER','chrome') or None,headless=True,ignore_default_args=['--hide-scrollbars'],args=['--disable-features=OverlayScrollbar'])
+            ctx=browser.new_context(ignore_https_errors=True,viewport=dict(width=1440,height=900),device_scale_factor=1.25)
             pg=ctx.new_page();pg.set_default_timeout(7000)
             ext=[];errors=[]
             pg.on('request',lambda r: ext.append(r.url) if not r.url.startswith(base) and r.url.startswith('http') else None)
@@ -74,6 +109,9 @@ def run(root,baseline):
                 timing_ms=times,header_ms=paint,visible_immediately=sum(rects),same_header=same,median_ms=statistics.median(times))),flush=True)
             if not baseline:
                 assert docs==0 and same and all(rects),(docs,same,rects)
+                delay_state[0]=True
+                visual_navigation(pg,base)
+                delay_state[0]=False
                 # Outgoing screen really unmounts. No previous pollers or names survive.
                 change('hysteria');change('amnezia');end=len(requests);pg.wait_for_timeout(5400)
                 assert not any('/hy2/state' in p for p,d in requests[end:]),requests[end:]
