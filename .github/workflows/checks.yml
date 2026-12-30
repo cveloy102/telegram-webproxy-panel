@@ -29,6 +29,8 @@ jobs:
         protocols: [none, hysteria, amnezia, both, svalka, qwdtt, buferturn]
     steps:
       - uses: actions/checkout@v4
+      - name: Isolate test HTTPS from the hosted runner proxy if present
+        run: sudo --preserve-env=GITHUB_ACTIONS /usr/bin/python3 tests/ci_caddy_loopback.py install
       - name: Optional add-on fixture dependencies
         if: matrix.protocols == 'svalka'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-venv
@@ -100,6 +102,8 @@ jobs:
         if: ${{ needs.unit_cascade_tests.result != 'success' }}
         run: exit 1
       - uses: actions/checkout@v4
+      - name: Isolate test HTTPS from the hosted runner proxy if present
+        run: sudo --preserve-env=GITHUB_ACTIONS /usr/bin/python3 tests/ci_caddy_loopback.py install
       - name: Legacy upgrade and integration fixture dependencies
         run: |
           sudo apt-get update
@@ -130,6 +134,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Isolate test HTTPS from the hosted runner proxy if present
+        run: sudo --preserve-env=GITHUB_ACTIONS /usr/bin/python3 tests/ci_caddy_loopback.py install
       - name: Prepare panel on expendable Ubuntu runner
         run: sudo --preserve-env=GITHUB_ACTIONS /usr/bin/python3 tests/smoke_ubuntu.py
       - name: AmneziaWG 3.1 real tunnel, quotas, rollback and encrypted recovery
