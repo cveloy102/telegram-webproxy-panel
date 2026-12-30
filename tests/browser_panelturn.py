@@ -16,6 +16,7 @@ from contextlib import ExitStack
 import panelturn_fixture as fixture
 from panelturn_flows import profiles, workflows
 from panelturn_controls import controls
+from panelturn_icon_geometry import icon_geometry
 from panelturn_cascade_led import cascade_led
 
 from playwright.sync_api import sync_playwright, expect
@@ -85,6 +86,7 @@ def run(tmp, stack):
             expect(pg.locator('.fc-heading h2').first).to_have_text('Telegram Web Proxy')
             expect(pg.locator('#users .fc-user')).to_have_count(1)
             controls(pg,base)
+            icon_geometry(pg,base)
             profiles(pg,base)
             for zone in ('Asia/Omsk','America/Los_Angeles'):
                 c=browser.new_context(ignore_https_errors=True,timezone_id=zone,storage_state=ctx.storage_state())

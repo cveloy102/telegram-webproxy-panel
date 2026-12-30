@@ -87,12 +87,13 @@ body,html{background:var(--bg);color:var(--text);margin:0}
 #fsociety-preview .fc #pt-show:checked{background:var(--online);border-color:var(--online)}
 #fsociety-preview .fc #pt-show:checked:before{justify-self:end;background:var(--bg)}
 @media(forced-colors:active){#fsociety-preview .fc #pt-show{appearance:auto}#fsociety-preview .fc #pt-show:before{content:none}}
-/* The AWG card and its independent speed action are siblings, never nested buttons. */
-#fsociety-preview .pt-awg-row{--pt-indent:16px;min-width:0;background:var(--card);border:1px solid var(--divider);border-radius:15px}
+/* The AWG card and its independent speed action are siblings, never nested buttons.
+   Anchor the artwork to the whole card, including the independent footer (as in the prototype). */
+#fsociety-preview .pt-awg-row{position:relative;--pt-indent:16px;min-width:0;background:var(--card);border:1px solid var(--divider);border-radius:15px}
 #fsociety-preview .pt-awg-row:has(.pt-image){--pt-indent:100px}
 #fsociety-preview .pt-awg-row:has(>[data-user][hidden]){display:none}
 #fsociety-preview .pt-awg-row:has(>.fc-user[aria-pressed=true]){border-color:var(--accent);background:var(--plate)}
-#fsociety-preview .fc .pt-awg-row>.fc-user{box-shadow:none;border:0;background:transparent;padding:12px 14px 6px var(--pt-indent);min-height:0}
+#fsociety-preview .fc .pt-awg-row>.fc-user{position:static;box-shadow:none;border:0;background:transparent;padding:12px 14px 6px var(--pt-indent);min-height:0}
 #fsociety-preview .fc .pt-awg-row>.fc-user:has(.pt-image){min-height:76px}
 #fsociety-preview .pt-awg-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px 10px;padding:0 12px 10px var(--pt-indent)}
 #fsociety-preview .fc .pt-awg-foot .rm-speed{margin:0;font-size:12px}
