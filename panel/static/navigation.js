@@ -43,7 +43,19 @@
       });
    item.ready=src.then(async url=>{
      if(!stock&&(signal?.aborted||map.get(id)!==item))throw new DOMException('Left screen','AbortError');
-     const image=new Image();image.src=url;await image.decode();
+     const image=new Image();image.src=url;
+     let timeout,abort;
+     const limit=new Promise((_,reject)=>{
+       function cancel(error){image.removeAttribute('src');reject(error)}
+       timeout=setTimeout(()=>cancel(Error('Artwork decode timed out')),10000);
+       if(!stock&&signal){
+         abort=()=>cancel(new DOMException('Left screen','AbortError'));
+         signal.addEventListener('abort',abort,{once:true});
+         if(signal.aborted)abort();
+       }
+     });
+     try{await Promise.race([image.decode(),limit])}
+     finally{clearTimeout(timeout);if(abort)signal.removeEventListener('abort',abort)}
      if(!stock&&(signal?.aborted||map.get(id)!==item))throw new DOMException('Left screen','AbortError');
      item.image=image;return image
    }).catch(error=>{if(map.get(id)===item)map.delete(id);throw error});

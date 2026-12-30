@@ -39,7 +39,7 @@ def visual_navigation(pg,base):
     pg.set_viewport_size(dict(width=1440,height=900))
 
 
-def visual_artwork(pg,base,app,requests):
+def visual_artwork(pg,base,app,requests,slow_artwork):
     # Synthetic distinct stock/private/default images. Do not warm the assigned
     # stock test art on the destination before recording its first paint.
     from PIL import Image
@@ -95,10 +95,44 @@ def visual_artwork(pg,base,app,requests):
         with closing(app.db()) as c,c:
             c.execute('DELETE FROM pt_images WHERE id=?',(private,))
             c.execute("UPDATE pt_devices SET icon='',revision='removed' WHERE profile=?",(key,))
-        mark=len(requests);verify('RJ-45',1)
+        # A deletion in another tab must update this currently visible route
+        # on its next catalogue refresh, without a new GET for the deleted icon.
+        mark=len(requests)
+        expect(pg.locator('#users img[data-pt-artwork="RJ-45"]').first).to_be_visible(timeout=14000)
+        assert not pg.locator('#users img[data-pt-artwork="'+private+'"]').count()
+        verify('RJ-45',1)
         assert not any(p.endswith('/'+private) for p,d in requests[mark:])
-        print('PASS: default/assigned stock and private artwork cold/warm first painted frames',flush=True)
+        def route(path):
+            pg.locator('a.fc-protocol[href="/control/'+path+'"]').click()
+            expect(pg).to_have_url(base+path)
+            expect(pg.locator('#users [data-user]').first).to_be_visible()
+        def ready_icon(name):
+            pg.wait_for_function('id=>Array.from(document.querySelectorAll("#users img[data-pt-artwork]")).some(i=>i.dataset.ptArtwork===id&&i.complete&&i.naturalWidth>0&&!i.hidden&&getComputedStyle(i).visibility==="visible")',arg=name)
+        # Disabling icons skips even cold stock bytes across a soft transition.
+        pg.click('.pt-menu');pg.locator('#pt-show').uncheck();pg.keyboard.press('Escape')
+        route('telegram');assign('Modern_TV_Silver');mark=len(requests);route('hysteria')
+        assert not pg.locator('#users .pt-image').count()
+        route('telegram');assert not any('/device-icons/' in p for p,d in requests[mark:])
+        pg.click('.pt-menu');pg.locator('#pt-show').check();pg.keyboard.press('Escape')
+        route('hysteria');ready_icon('Modern_TV_Silver')
+        # A deliberately slow bundled image cannot pin the navigation; current
+        # real profile content wins the bounded wait, image fills in afterward.
+        route('telegram');assign('Netis_Router_Black');slow_artwork[0]='Netis_Router_Black'
+        before=time.monotonic();route('hysteria');duration=time.monotonic()-before
+        assert duration<2.8,('slow image blocked route',duration)
+        ready_icon('Netis_Router_Black');slow_artwork[0]=None
+        # A failed stock response is not a permanent cache entry.
+        route('telegram');assign('PanelTURN')
+        pattern='**/device-icons/PanelTURN.ico'
+        handler=lambda r:r.fulfill(status=503,content_type='image/x-icon',body=b'')
+        pg.route(pattern,handler)
+        route('hysteria')
+        expect(pg.locator('#users img[data-pt-artwork="PanelTURN"]').first).to_be_hidden()
+        pg.unroute(pattern,handler)
+        route('telegram');route('hysteria');ready_icon('PanelTURN')
+        print('PASS: default/assigned stock and private artwork cold/warm first painted frames, private removal, disabled, bounded slow image and recovery',flush=True)
     finally:
+        slow_artwork[0]=None
         with closing(app.db()) as c,c:
             c.execute('DELETE FROM pt_devices WHERE profile=?',(key,))
             if old:c.execute('INSERT INTO pt_devices VALUES(?,?,?,?)',old)
@@ -122,7 +156,7 @@ def run(root,baseline):
         from unittest.mock import patch
         stack.enter_context(patch.object(app.monitoring,'snapshot',sample))
         requests=[];delay_post=[None]
-        delay_state=[False];delay_artwork=[False]
+        delay_state=[False];delay_artwork=[False];slow_artwork=[None]
         state_paths={'/control/api/state','/control/api/hy2/state','/control/api/awg/state','/control/api/qwdtt/state'}
         @app.app.before_request
         def observe():
@@ -130,7 +164,9 @@ def run(root,baseline):
             if request.method=='POST' and request.path==delay_post[0]:time.sleep(1.25)
             if delay_state[0] and request.path in state_paths:
                 time.sleep(.30)
-            if delay_artwork[0] and '/device-icons/' in request.path and request.method=='GET':
+            if slow_artwork[0] and request.path.endswith('/'+slow_artwork[0]+'.ico'):
+                time.sleep(3)
+            elif delay_artwork[0] and '/device-icons/' in request.path and request.method=='GET':
                 time.sleep(.28)
             if request.path.startswith('/control/api/monitor'):
                 time.sleep(.32) # reproduce the case in which telemetry is slower than HTML
@@ -189,7 +225,7 @@ def run(root,baseline):
                 visual_navigation(pg,base)
                 delay_state[0]=False
                 delay_artwork[0]=True
-                visual_artwork(pg,base,app,requests)
+                visual_artwork(pg,base,app,requests,slow_artwork)
                 delay_artwork[0]=False
                 # Outgoing screen really unmounts. No previous pollers or names survive.
                 change('hysteria');change('amnezia');end=len(requests);pg.wait_for_timeout(5400)
