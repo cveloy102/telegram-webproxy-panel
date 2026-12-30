@@ -1,5 +1,5 @@
 'use strict';
-(() => {
+PanelView.define('buferturn',function({document,fetch,setTimeout,onWindow,onDispose,navigationGuard,hold}){
   const b = id => document.getElementById('bt-' + id);
   if (!b('issue')) return;
 
@@ -23,6 +23,8 @@
     'recovery-saved', 'discard', 'create-button', 'forget'
   ].map(id => [id, b(id)]));
 
+  navigationGuard(()=>draft||local||pending||result||manualOpen||['name','create-space','issue-space','issue-invite'].some(id=>nodes[id].value.trim()) ? 'В BuferTURN есть несохранённые данные или код в памяти. Покинуть раздел и очистить их?' : '');
+  onDispose(()=>{clearSecrets();clearTimeout(draftTimer);clearTimeout(expiryTimer);for(const field of ['name','create-space','issue-space','issue-invite','manual-entry'])nodes[field].value='';});
   class Retryable extends Error {}
   class ApiError extends Error {
     constructor(message, code) { super(message); this.code = code; }
@@ -272,6 +274,7 @@
     const turn = generation;
     render();
     let seed;
+    const release=hold();
     try {
       const offline = nodes['create-mode'].value === 'offline';
       if (!offline && !readyCrypto) throw new Error(notTrusted);
@@ -302,7 +305,7 @@
       pending = null;
       hint('Лента создана. Теперь можно выдать приглашение.');
     } catch (reason) { error(reason.message); }
-    finally { seed?.fill(0); busy = false; render(); }
+    finally { seed?.fill(0); busy = false; release(); render(); }
   });
 
   function showResult(issued, expiresAt) {
@@ -347,6 +350,7 @@
     clearResult();
     render();
     let seed;
+    const release=hold();
     try {
       let entry;
       if (nodes['issue-mode'].value === 'offline') {
@@ -359,7 +363,7 @@
       }
       if (turn === generation) await submitInvite(entry, turn);
     } catch (reason) { if (turn === generation) error(reason.message); }
-    finally { seed?.fill(0); busy = false; render(); }
+    finally { seed?.fill(0); busy = false; release(); render(); }
   });
 
   nodes.retry.addEventListener('click', async () => {
@@ -458,7 +462,7 @@
     }
     render();
   });
-  window.addEventListener('pagehide', () => clearSecrets());
-  window.addEventListener('pageshow', event => { if (event.persisted) { clearSecrets(); refresh(); } });
+  onWindow('pagehide', () => clearSecrets());
+  onWindow('pageshow', event => { if (event.persisted) { clearSecrets(); refresh(); } });
   refresh();
-})();
+});

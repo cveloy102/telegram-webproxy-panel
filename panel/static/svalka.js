@@ -1,4 +1,5 @@
 'use strict';
+PanelView.define('svalka',function({document,fetch,setTimeout,setInterval,navigationGuard,onDispose}){
 const statusLine=document.querySelector('#svalka-status'),errorLine=document.querySelector('#svalka-error'),signup=document.querySelector('#svalka-signup'),list=document.querySelector('#svalka-users'),form=document.querySelector('#svalka-create');
 let current=null, busy=false;
 async function api(payload){
@@ -31,7 +32,11 @@ async function run(payload,done){
   }finally{busy=false;lock(!current);}
 }
 if(form){
+  navigationGuard(()=>form.email.value.trim()||form.password.value ? 'Есть несохранённые данные аккаунта. Покинуть раздел и отбросить их?' : '');
+  onDispose(()=>form.reset());
   signup.onclick=()=>run({op:'signup',open:!current.signup},current&&!current.signup?'Регистрация открыта. Не забудь закрыть.':'Регистрация закрыта.');
   form.addEventListener('submit',async e=>{e.preventDefault();if(await run({op:'create',email:form.email.value.trim(),password:form.password.value},'Аккаунт создан. Войди им в приложениях.'))form.reset();});
   run();setInterval(()=>{if(!current&&!document.hidden)run();},15000);
 }
+
+});

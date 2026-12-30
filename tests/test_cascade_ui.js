@@ -7,7 +7,7 @@ node('cascade-pair').elements=[node('cascade-reply')];
 const buttons=['cascade-test','cascade-enable','cascade-disable'].map(node);
 let unavailable=false,state={enabled:false,configured:true,name:'Norway',host:'138.16.143.97',port:51821,pairing:{schema:1,ru_public_key:'public'},handshake:0};
 const context=vm.createContext({document:{getElementById:node,querySelector:()=>node('csrf'),querySelectorAll:()=>buttons},console,Date,confirm:()=>true,setInterval(){},fetch:async()=>{if(unavailable)throw Error('unavailable');return {ok:true,json:async()=>state};}});
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../panel/static/cascade.js'),'utf8'),context);
+require('./panelturn_view_vm.js')(path.join(__dirname,'../panel/static/cascade.js'),context);
 (async()=>{
   await vm.runInContext('refresh()',context);
   assert.equal(node('cascade-enable').disabled,false);

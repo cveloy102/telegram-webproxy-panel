@@ -1,6 +1,11 @@
 'use strict';
+PanelView.define('cascade',function({document,fetch,setInterval,navigationGuard}){
 const $=id=>document.getElementById(id);
 let busy=false,current=null,loaded=false,previous=null,epoch=0;
+const config=$('cascade-config'), reply=$('cascade-reply');
+const fields=()=>[...config.elements].filter(el=>el.name&&el.type!=='submit').map(el=>el.value);
+let saved=JSON.stringify(fields());
+navigationGuard(()=>JSON.stringify(fields())!==saved||reply.value.trim() ? 'В каскаде есть несохранённые данные. Покинуть раздел и отбросить их?' : '');
 function identity(state){return {host:state.host??null,port:state.port??null,name:state.name??null};}
 async function api(payload){
   const response=await fetch('/control/api/cascade/'+(payload?'action':'state'),payload?{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':document.querySelector('meta[name="csrf"]').content},body:JSON.stringify(payload)}:{});
@@ -13,7 +18,7 @@ function render(state){
   $('cascade-pairing').value=state.pairing?JSON.stringify(state.pairing):'Сначала сохрани адрес выходного сервера.';
   const check=state.last_check;
   $('cascade-check').textContent=check?'Последняя проверка: '+new Date(check.time*1000).toLocaleString()+' — '+(check.ok?'успешно, IP '+check.ip:'выход не подтверждён'):(state.handshake?'Последнее соединение: '+new Date(state.handshake*1000).toLocaleString()+'. Выполни проверку выхода.':'Выход через туннель ещё не подтверждён.');
-  if(!loaded){previous=identity(state);if(state.host){$('cascade-name').value=state.name;$('cascade-host').value=state.host;$('cascade-port').value=state.port;}loaded=true;}
+  if(!loaded){previous=identity(state);if(state.host){$('cascade-name').value=state.name;$('cascade-host').value=state.host;$('cascade-port').value=state.port;}loaded=true;saved=JSON.stringify(fields());}
   for(const control of $('cascade-config').elements)control.disabled=busy||state.enabled;
   for(const control of $('cascade-pair').elements)control.disabled=busy||state.enabled||!state.pairing;
   $('cascade-test').disabled=busy||!state.configured;
@@ -29,7 +34,7 @@ async function refresh(){
 }
 async function act(payload,message){
   if(busy||!current)return;++epoch;busy=true;render(current);$('cascade-error').textContent='';$('cascade-message').textContent='Выполняется…';
-  try{const next=await api(payload);if(payload.op==='configure')loaded=false;render(next);$('cascade-message').textContent=message;}
+  try{const next=await api(payload);if(payload.op==='configure')loaded=false;if(payload.op==='pair')reply.value='';render(next);$('cascade-message').textContent=message;}
   catch(error){$('cascade-message').textContent='';$('cascade-error').textContent=error.message;}
   finally{busy=false;await refresh();}
 }
@@ -48,3 +53,5 @@ $('cascade-test').addEventListener('click',()=>act({op:'check'},'Проверк�
 $('cascade-enable').addEventListener('click',()=>{if(confirm('Направить весь трафик клиентов через зарубежный сервер? Текущие подключения прервутся.'))act({op:'enable'},'Каскад включён. Переподключи VPN.');});
 $('cascade-disable').addEventListener('click',()=>{if(confirm('Разрешить клиентам прямой выход через российский IP? Текущие подключения прервутся.'))act({op:'disable',confirm:'DIRECT'},'Каскад выключен. Прямой выход через RU разрешён.');});
 refresh();setInterval(refresh,10000);
+
+});

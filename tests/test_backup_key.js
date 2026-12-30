@@ -9,7 +9,7 @@ class CapturedBlob extends Blob{constructor(...args){super(...args);blobs.push(t
 const context=vm.createContext({document:{querySelector:node,createElement:()=>({click(){}})},Blob:CapturedBlob,
   URL:{createObjectURL:()=> 'blob:test',revokeObjectURL(){}},crypto:require('node:crypto').webcrypto,atob,
   confirm:()=>true,setTimeout(){},setInterval(){},fetch:async()=>({ok:true,json:async()=>({folder:'',recipient:'',automatic:true,connected:false,running:false,pending:false,uploaded:0,error:''})})});
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../panel/static/backups.js'),'utf8'),context);
+require('./panelturn_view_vm.js')(path.join(__dirname,'../panel/static/backups.js'),context);
 (async()=>{
   await vm.runInContext('run()',context);
   const input={value:'synthetic-token'};

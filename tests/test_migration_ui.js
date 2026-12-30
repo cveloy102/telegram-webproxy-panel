@@ -5,7 +5,7 @@ const node=selector=>{if(!nodes.has(selector))nodes.set(selector,{content:'csrf'
 const base={phase:'running',busy:false,services:['Telegram','Hysteria','AmneziaWG'],backup:{uploaded:0},error:''};
 let fail=false;
 const context=vm.createContext({document:{querySelector:node},console,Date,setInterval(){},fetch:async()=>{if(fail)throw Error('unavailable');return {ok:true,json:async()=>base};}});
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../panel/static/migration.js'),'utf8'),context);
+require('./panelturn_view_vm.js')(path.join(__dirname,'../panel/static/migration.js'),context);
 (async()=>{
   await vm.runInContext('refresh()',context);
   for(const [phase,stop,resume] of [['running',false,true],['freezing',true,true],['resuming',true,true],['standby',true,false],['stopped',true,false],['error',false,false]]){

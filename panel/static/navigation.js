@@ -1,18 +1,27 @@
-// Authenticated protocol-to-protocol navigation. Other routes, modified links,
+// Authenticated navigation between all ten application routes. Modified links,
 // JS errors, upgrades and auth redirects keep the native server entry point.
 (() => {
  'use strict';
  const routes=new Map([['/control/telegram','panel'],['/control/hysteria','hysteria'],
-  ['/control/amnezia','amnezia'],['/control/qwdtt','qwdtt']]);
+  ['/control/amnezia','amnezia'],['/control/qwdtt','qwdtt'],
+  ['/control/cascade','cascade'],['/control/backups','backups'],
+  ['/control/migration','migration'],['/control/updates','updates'],
+  ['/control/svalka','svalka'],['/control/buferturn','buferturn']]);
+ const routeStyle=new Map([['hysteria','hysteria'],['amnezia','hysteria'],['qwdtt','hysteria'],
+  ['cascade','cascade'],['backups','backups'],['svalka','svalka'],['buferturn','buferturn']]);
+ const styleNames=new Set(routeStyle.values());
  const common=['monitor','devices','presentation','updates','terminal'];
  const definitions=new Map(), loads=new Map();
  const build=document.querySelector('meta[name=pt-build]').content;
  const asset='/control/static/'+encodeURIComponent(build)+'/';
  let scope, active=location.pathname, seq=0, inflight;
+ let navIndex=0;
+ const historyKey='panelturn-route-index';
+ const setIndex=index=>history.replaceState({...history.state,[historyKey]:index},'',location.href);
  // A mounted route owns its DOM, events and polling. Late responses may only
  // touch its detached subtree, never a new profile with the same element IDs.
  function lifetime(root){
-  const stop=new AbortController(), timers=new Set(), intervals=new Set(), observers=[];
+  const stop=new AbortController(), timers=new Set(), intervals=new Set(), observers=[], cleanup=[], guards=[];
   const listen=(target,type,fn,opts={})=>target.addEventListener(type,fn,{
     ...(typeof opts==='boolean'?{capture:opts}:opts),signal:stop.signal
   });
@@ -26,6 +35,10 @@
   };
   const ctx={
    root,document:doc,alive:()=>!stop.signal.aborted,
+   onDispose(fn){cleanup.push(fn)}, navigationGuard(fn){guards.push(fn)},
+   onWindow:(...args)=>listen(window,...args),
+   edits:0, holds:0, hold(){ctx.holds++;let released=false;return ()=>{if(!released){released=true;ctx.holds--}}},
+   leaveReason(){return guards.map(fn=>fn()).find(Boolean)||''},
    setInterval(fn,ms){if(stop.signal.aborted)return;const id=window.setInterval(fn,ms);intervals.add(id);return id},
    setTimeout(fn,ms){if(stop.signal.aborted)return;const id=window.setTimeout(()=>{timers.delete(id);fn()},ms);timers.add(id);return id},
    MutationObserver:class extends MutationObserver{constructor(fn){super(fn);observers.push(this)}},
@@ -38,16 +51,19 @@
     const combined=options.signal&&AbortSignal.any?AbortSignal.any([options.signal,stop.signal]):options.signal||stop.signal;
     return window.fetch(input,{...options,signal:combined}).finally(()=>{if(writing)ctx.writes--});
    },
-   writes:0,dispose(){stop.abort();for(const t of timers)clearTimeout(t);
+   writes:0,dispose(){for(const fn of cleanup)try{fn()}catch{}stop.abort();for(const t of timers)clearTimeout(t);
     for(const t of intervals)clearInterval(t);for(const ob of observers)ob.disconnect()}
   };
+  listen(root,'input',()=>ctx.edits++);
+  listen(root,'change',()=>ctx.edits++);
+  listen(root,'click',e=>{if(e.target.closest?.('.fc-main button,.fc-main select,.fc-main input,.fc-main textarea'))ctx.edits++});
   return ctx;
  }
  const currentRoot=()=>document.querySelector('#fsociety-preview>.fc');
  function mount(){
   const root=currentRoot()||document;
   scope=lifetime(root);
-  for(const name of [routes.get(active),...common]){
+  for(const name of new Set([routes.get(active),...common])){
    if(name&&definitions.has(name))definitions.get(name)(scope);
   }
  }
@@ -58,7 +74,7 @@
   if(css&&Array.from(document.querySelectorAll('link[rel=stylesheet]')).some(el=>el.getAttribute('href')===url))return Promise.resolve();
   if(loads.has(url))return loads.get(url);
   const el=document.createElement(css?'link':'script');
-  if(css){el.rel='stylesheet';el.href=url}else{el.src=url;el.async=true}
+  if(css){el.rel='stylesheet';el.href=url;el.media='not all'}else{el.src=url;el.async=true}
   const job=new Promise((ok,fail)=>{
    el.onload=()=>ok();el.onerror=()=>{el.remove();loads.delete(url);fail(Error('asset'))};
    if(css){const terminal=document.querySelector('link[href$="/terminal.css"]');document.head.insertBefore(el,terminal)}
@@ -66,17 +82,40 @@
   });
   loads.set(url,job);return job;
  }
- async function go(url,pop=false){
+ function applyRouteStyle(key){
+  for(const el of document.querySelectorAll('link[rel=stylesheet]')){
+   const name=el.getAttribute('href')?.split('/').pop()?.replace(/\.css$/,'');
+   if(styleNames.has(name))el.media=routeStyle.get(key)===name?'all':'not all';
+  }
+ }
+ function restoreHistory(targetIndex){
+  if(Number.isInteger(targetIndex)&&targetIndex!==navIndex)history.go(navIndex-targetIndex);
+  else history.replaceState({...history.state,[historyKey]:navIndex},'',active);
+ }
+ function allowLeave(){
+  if(scope.writes||scope.holds){alert('Дождитесь завершения операции перед переходом.');return false}
+  const reason=scope.leaveReason()||(currentRoot()?.querySelector('dialog[open]:not(#pt-menu)')?'Есть открытое окно. Закрыть его и перейти в другой раздел?':'');
+  return !reason||confirm(reason);
+ }
+ async function go(url,pop=false,targetIndex=null){
   const id=++seq;inflight?.abort();
+  if(!allowLeave()){
+   currentRoot()?.querySelector('.fc-navigation')?.removeAttribute('aria-busy');
+   if(pop)restoreHistory(targetIndex);
+   return;
+  }
+  for(const dialog of currentRoot()?.querySelectorAll('dialog[open]:not(#pt-menu)')||[])dialog.close();
   const ctrl=new AbortController();inflight=ctrl;
   const root=currentRoot(), key=routes.get(url.pathname);
   const native=()=>pop?location.replace(url):location.assign(url);
-  if(!root||!key||!routes.has(active)||!root.querySelector('.fc-protocol')||scope.writes){native();return}
+  if(!root||!key||!routes.has(active)||!root.querySelector('.fc-protocol')){native();return}
+  root.querySelector('#pt-menu[open]')?.close();
+  const originalReason=scope.leaveReason(), editEpoch=scope.edits;
   root.querySelector('.fc-navigation')?.setAttribute('aria-busy','true');
   try{
    const [r]=await Promise.all([
     window.fetch(url,{headers:{Accept:'text/html'},cache:'no-store',credentials:'same-origin',signal:ctrl.signal}),
-    load(key), ...(key==='panel'?[]:[load('hysteria',true)])
+    load(key), ...(routeStyle.has(key)?[load(routeStyle.get(key),true)]:[])
    ]);
    if(!r.ok||r.url!==url.href||!r.headers.get('Content-Type')?.includes('text/html'))throw Error('fresh page required');
    const next=new DOMParser().parseFromString(await r.text(),'text/html'), incoming=next.querySelector('#fsociety-preview>.fc');
@@ -84,7 +123,16 @@
    if(!incoming?.querySelector('#rm-cluster')||!csrf||csrf!==document.querySelector('meta[name=csrf]')?.content||
       next.querySelector('meta[name=pt-build]')?.content!==build||!definitions.has(key))throw Error('owner or revision changed');
    if(id!==seq||ctrl.signal.aborted)return;
-   if(scope.writes||root.querySelector('dialog[open]'))throw Error('native navigation');
+   // The old screen remains interactive while fresh HTML and modules arrive.
+   // If work started or input changed while waiting, stay there; don't fall back
+   // to a native load that would silently discard work or abort a mutation.
+   const lateReason=scope.leaveReason();
+   if(scope.writes||scope.holds||root.querySelector('dialog[open]:not(#pt-menu)')||
+      scope.edits!==editEpoch||(lateReason&&lateReason!==originalReason)){
+    if(pop)restoreHistory(targetIndex);
+    return;
+   }
+   root.querySelector('#pt-menu[open]')?.close();
    // Never execute script from fetched HTML. Only whitelisted local modules
    // above run. Keep the actual header node, including selected role and focus.
    incoming.querySelectorAll('script,link').forEach(el=>el.remove());
@@ -94,31 +142,33 @@
    const freshCluster=incoming.querySelector('#rm-cluster');
    header.querySelector('#rm-cluster').dataset.initial=freshCluster.dataset.initial;
    scope.dispose();
+   applyRouteStyle(key);
    incoming.querySelector('.fc-header').replaceWith(header);
    root.replaceWith(incoming);
-   if(!pop)history.pushState(null,'',url);
+   if(!pop)history.pushState({[historyKey]:++navIndex},'',url);
+   else if(Number.isInteger(targetIndex))navIndex=targetIndex;else setIndex(navIndex);
    document.title=next.title;active=url.pathname;
    mount();
-   incoming.querySelector('.fc-protocol[aria-current]')?.focus({preventScroll:true});
+   (incoming.querySelector('.fc-protocol[aria-current]')||incoming.querySelector('.fc-main h2'))?.focus({preventScroll:true});
    window.scrollTo(0,0);
   }catch(e){if(id===seq&&!ctrl.signal.aborted)native()}
   finally{if(id===seq){inflight=null;currentRoot()?.querySelector('.fc-navigation')?.removeAttribute('aria-busy')}}
  }
  document.addEventListener('DOMContentLoaded',()=>{
   mount();
+  if(routes.has(active)&&currentRoot()?.querySelector('.fc-protocol'))setIndex(navIndex);
   document.addEventListener('click',e=>{
-   const a=e.target.closest?.('a.fc-protocol[href]');
+   const a=e.target.closest?.('#fsociety-preview>.fc a[href]');
    if(!a||e.defaultPrevented||e.button!==0||e.ctrlKey||e.shiftKey||e.metaKey||e.altKey||a.target||a.hasAttribute('download'))return;
    const url=new URL(a.href);
    if(url.origin!==location.origin||url.search||url.hash||!routes.has(url.pathname)||!routes.has(active)||!currentRoot()?.querySelector('.fc-protocol'))return;
    e.preventDefault();
-   if(scope.writes)return; // Don't tear down a screen while a write is pending.
    if(url.pathname!==active)void go(url);
-   else{++seq;inflight?.abort();currentRoot()?.querySelector('.fc-navigation')?.removeAttribute('aria-busy')}
+   else{++seq;inflight?.abort();currentRoot()?.querySelector('.fc-navigation')?.removeAttribute('aria-busy');currentRoot()?.querySelector('#pt-menu[open]')?.close()}
   });
-  window.addEventListener('popstate',()=>{
+  window.addEventListener('popstate',event=>{
    if(!routes.has(active)||!currentRoot()?.querySelector('.fc-protocol'))return;
-   if(location.pathname!==active)void go(new URL(location.href),true);
+   if(location.pathname!==active)void go(new URL(location.href),true,event.state?.[historyKey]);
    else{++seq;inflight?.abort();currentRoot()?.querySelector('.fc-navigation')?.removeAttribute('aria-busy')}
   });
  });
