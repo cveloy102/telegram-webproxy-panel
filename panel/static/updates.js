@@ -85,7 +85,7 @@ PanelView.define('updates',function({document,fetch,setTimeout}){
       if (body) Object.assign(opts, {method: 'POST', body: JSON.stringify(body),
         headers: {'Content-Type':'application/json','X-CSRF-Token':document.querySelector('meta[name=csrf]').content}});
       const response = await fetch('/control/api/updates', opts);
-      if (response.status === 401 && page) {location.assign('/control/'); return;}
+      if (response.status === 401) throw Error('Сессия истекла');
       if (response.status >= 500) throw new Error();
       const data = await response.json();
       disconnected = 0;

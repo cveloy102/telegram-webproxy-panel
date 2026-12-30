@@ -207,7 +207,9 @@ def protect():
             abort(403)
     if request.path.startswith(PREFIX+'/api/') and not authorized():
         abort(401)
-    if request.method in ('GET','HEAD') and request.path in DASHBOARD_PAGES and not authorized():
+    # BuferTURN has its own loopback-only installer probe on the unauthenticated
+    # page response; preserve that route's guard and headers as well as auth next.
+    if request.method in ('GET','HEAD') and request.path in DASHBOARD_PAGES and request.path!=PREFIX+'/buferturn' and not authorized():
         return redirect(PREFIX+'/?next='+quote(request.path,safe='/'))
     phase=migration_state().get('phase')
     backup_payload=request.get_json(silent=True)

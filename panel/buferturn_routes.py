@@ -145,7 +145,7 @@ def register(app, authorized, csrf):
     @app.get("/control/buferturn")
     def buferturn_home():
         if not authorized():
-            response = redirect("/control/")
+            response = redirect("/control/?next=/control/buferturn")
             local = ("127.0.0.1", "::1")
             peer = request.environ.get("werkzeug.proxy_fix.orig", {}).get("REMOTE_ADDR", request.remote_addr)
             forwarded = any(name.lower() == "forwarded" or name.lower().startswith("x-forwarded-")

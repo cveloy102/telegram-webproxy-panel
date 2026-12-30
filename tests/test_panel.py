@@ -453,7 +453,9 @@ class PanelTests(unittest.TestCase):
         with patch.dict(os.environ,{},clear=False):
             os.environ.pop('RELAY_BUFER_ADDRESS',None)
             os.environ.pop('RELAY_BUFER_SOCKET',None)
-            self.assertEqual(self.client.get(route,base_url=url).headers.get(header),'file-v1')
+            direct=self.client.get(route,base_url=url)
+            self.assertEqual(direct.headers.get(header),'file-v1')
+            self.assertTrue(direct.headers['Location'].endswith('/control/?next=/control/buferturn'))
             with patch.dict(os.environ,{'RELAY_BUFER_ADDRESS':'https://manual.example.com'}):
                 direct=self.client.get(route,base_url=url)
                 self.assertEqual(direct.headers.get(header),'manual')

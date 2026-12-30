@@ -10,10 +10,14 @@
  let expired=false;
  window.fetch=async (input,opts)=>{
   const response=await send(input,opts);
-  if(response.status===401&&!expired){
-   expired=true;
-   sessionStorageSafe();
-   location.replace('/control/?next='+encodeURIComponent(location.pathname));
+  if(response.status===401){
+   // Several pollers may see the same expired session simultaneously. Only the
+   // first may navigate; none of them may reach a legacy redirect handler.
+   if(!expired){
+    expired=true;
+    sessionStorageSafe();
+    location.replace('/control/?next='+encodeURIComponent(location.pathname));
+   }
    throw Error('Сессия истекла');
   }
   return response

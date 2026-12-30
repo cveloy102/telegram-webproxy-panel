@@ -247,7 +247,7 @@ def run(tmp, stack):
             expect(pg).to_have_url(base+'telegram')
             expect(pg.locator('.fc-heading h2').first).to_have_text('Telegram Web Proxy')
             ctx.clear_cookies()
-            pg.evaluate("()=>{fetch('/control/api/monitor').catch(()=>{})}")
+            pg.evaluate("()=>{void Promise.allSettled(['/control/api/monitor','/control/api/state','/control/api/updates','/control/api/device-icons'].map(url=>fetch(url)))}")
             expect(pg.locator('[name=password]')).to_be_visible()
             expect(pg.locator('[name=next]')).to_have_value('/control/telegram')
             print('PASS: default AmneziaWG, explicit Telegram route and secure signed-out deep link',flush=True)
