@@ -14,14 +14,30 @@ import sys
 import tempfile
 
 
-def adapt(doc):
+def awg_test_endpoint():
+    """Only expose the HTTPS fixture to its own disposable AWG client network."""
+    dev = 'awgw-host'
+    if not Path('/sys/class/net', dev).is_dir():
+        return False
+    info = json.loads(subprocess.check_output(['ip', '-j', '-4', 'address', 'show', 'dev', dev]))
+    return any(item.get('ifname') == dev and any(
+        addr.get('local') == '198.18.77.1' and addr.get('prefixlen') == 30
+        for addr in item.get('addr_info', [])) for item in info)
+
+
+def adapt(doc, awg=False):
     for server in doc.get('apps', {}).get('http', {}).get('servers', {}).values():
         if 'listen' not in server:
             continue
-        server['listen'] = list(dict.fromkeys(
-            '127.0.0.1:443' if address in (':443', '0.0.0.0:443', '[::]:443')
-            else address for address in server['listen']
-        ))
+        listeners = []
+        for address in server['listen']:
+            if address in (':443', '0.0.0.0:443', '[::]:443'):
+                listeners.append('127.0.0.1:443')
+                if awg:
+                    listeners.append('198.18.77.1:443')
+            else:
+                listeners.append(address)
+        server['listen'] = list(dict.fromkeys(listeners))
     return doc
 
 
@@ -93,7 +109,7 @@ def service(verb):
     # No persistent alternative config to drift from the real Caddyfile. exec keeps
     # Caddy as the systemd main PID (Type=notify); reload re-adapts the latest file.
     with tempfile.TemporaryFile() as document:
-        document.write(json.dumps(adapt(config)).encode())
+        document.write(json.dumps(adapt(config, awg=awg_test_endpoint())).encode())
         document.flush()
         document.seek(0)
         fd = document.fileno()

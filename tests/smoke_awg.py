@@ -58,6 +58,11 @@ with tempfile.TemporaryDirectory(prefix='relay-awg-smoke-',dir='/var/tmp') as fo
             run('ip','link','set',peer,'netns',namespace)
             run('ip','addr','add',address,'dev',host);run('ip','link','set',host,'up')
             ns(namespace,'ip','addr','add',peer_address,'dev',peer);ns(namespace,'ip','link','set',peer,'up')
+        # On runners whose HTTPS loopback belongs to a proxy, refresh the CI-only
+        # Caddy binding now that the AWG test's synthetic public veth exists.
+        from ci_caddy_loopback import DROPIN
+        if DROPIN.is_file():
+            run('systemctl','reload','caddy')
         ns('awg-ci-web','ip','route','add','default','via','198.18.77.1')
         # The disposable runner may have Docker's unrelated FORWARD policy DROP.
         run('iptables','-P','FORWARD','ACCEPT')

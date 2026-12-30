@@ -23,6 +23,16 @@ class RunnerCaddyFixture(unittest.TestCase):
         servers['imported']['listen']=['127.0.0.1:443']
         self.assertEqual(adapt(original),expected)
 
+    def test_selective_awg_address(self):
+        def doc():
+            return {'apps':{'http':{'servers':{'main':{'listen':[':443', ':80']},
+                                                  'explicit':{'listen':['127.0.0.3:443']}}}}}
+        first=adapt(doc())['apps']['http']['servers']
+        self.assertEqual(first['main']['listen'],['127.0.0.1:443', ':80'])
+        with_awg=adapt(doc(), awg=True)['apps']['http']['servers']
+        self.assertEqual(with_awg['main']['listen'],['127.0.0.1:443','198.18.77.1:443', ':80'])
+        self.assertEqual(with_awg['explicit']['listen'], ['127.0.0.3:443'])
+
     def test_only_exact_proxy_is_exempt(self):
         template='LISTEN 0 4096 {} 0.0.0.0:* users:(("{}",pid=2008,fd=4))'
         genuine=template.format('127.0.0.2:443','outbound-proxy')
