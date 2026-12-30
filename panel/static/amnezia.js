@@ -186,7 +186,12 @@ $('#route-check').onsubmit=async e=>{e.preventDefault();const out=$('#route-resu
 }
 if(op==='toggle')return action({op,id:u.id,enabled:!u.enabled});
 if(op==='rotate'){if(confirm('Заменить ключ '+u.name+'? Прежний конфиг перестанет работать.'))return action({op,id:u.id});return;}
-if(op==='delete'){const name=prompt('Для удаления введи точное имя: '+u.name);if(name!==null)return action({op,id:u.id,confirm_name:name});return;}
+if(op==='delete'){
+const name=prompt('Для удаления введи точное имя: '+u.name);
+if(name===null)return;
+if(name!==u.name){message('Введи точное имя профиля. Удаление отменено.');return;}
+return action({op,id:u.id,confirm_name:name});
+}
 if(op==='speed'){openSpeed(u);return;}
 if(op==='limits'){
 const date=u.expires?expiryDay(u.expires):'';modal(`<h2>Лимиты: ${esc(u.name)}</h2><form id="limits"><label>Трафик, ГБ (0 — без лимита)<input name="quota" type="number" min="0" max="100000" step="any" value="${u.quota/1024**3}" required></label><label>Последний день доступа (UTC+6)<input name="expires" type="date" min="${expiryDay(Date.now()/1000)}" value="${date}"></label><label><input name="enforce" type="checkbox" ${u.enforce?'checked':''}>Отключать по лимиту или сроку</label><button class="fc-button fc-primary">Сохранить</button></form>`);$('#limits').onsubmit=e=>{e.preventDefault();const f=e.target;action({op,id:u.id,quota_gb:Number(f.elements.quota.value),expires:f.elements.expires.value,enforce:f.elements.enforce.checked});};return;}

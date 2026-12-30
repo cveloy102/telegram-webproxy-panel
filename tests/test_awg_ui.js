@@ -16,8 +16,13 @@ const element=selector=>{
 };
 const user=(id,name,online)=>({id,name,online,enabled:true,allowed:true,grp:'Семья',address:'10.77.0.2',today:100,month:200,up:50,down:150,created:1,last:1,expires:0,quota:0,enforce:false,history:[],routing:id==='one'?'ru_split':'cascade'});
 let response={host:'vpn.example.com',port:51820,paused:false,updated:1,telemetry_ok:true,routing:{ready:true,count:12987,fetched:1,checked:1,cascade_enabled:true,cascade_configured:true,can_rollback:true},users:[user('one','Первый',true),user('two','Второй <тест>',false)]};
-let exitName='Нидерланды';let fail=false;let copied='';const keyResponse={conf:'native config',vpn:'vpn://synthetic',filename:'Drug.vpn',enabled:true,qr:'fake-qr'};
-const context=vm.createContext({document:{querySelector:element},AbortSignal,Intl,Date,Number,String,Set,Blob,URL,JSON,Error,console,navigator:{clipboard:{writeText:async text=>{copied=text;}}},setInterval(){},fetch:async(url,options)=>{if(fail)throw Error('Нет связи');
+let exitName='Нидерланды';let fail=false;let copied='';let promptValue=null;const actionPosts=[];const keyResponse={conf:'native config',vpn:'vpn://synthetic',filename:'Drug.vpn',enabled:true,qr:'fake-qr'};
+const context=vm.createContext({document:{querySelector:element},AbortSignal,Intl,Date,Number,String,Set,Blob,URL,JSON,Error,console,navigator:{clipboard:{writeText:async text=>{copied=text;}}},setInterval(){},prompt:()=>promptValue,fetch:async(url,options)=>{if(fail)throw Error('Нет связи');
+if(url.endsWith('/action')){
+  const payload=JSON.parse(options.body);actionPosts.push(payload);
+  if(payload.op==='delete')response={...response,users:response.users.filter(u=>u.id!==payload.id)};
+  return {ok:true,json:async()=>({ok:true})};
+}
 if(url.endsWith('/key') && JSON.parse(options.body).format==='ru_beta'){
   return {ok:true,json:async()=>({filename:'Drug-RU-Beta.conf',enabled:true,conf:'beta config'})};
 }
@@ -120,6 +125,23 @@ require('./panelturn_view_vm.js')(require('node:path').join(__dirname,'../panel/
   element('#new').onclick();
   assert.match(element('#dialogbody').innerHTML,/name="routing"/);
   vm.runInContext('close()',context);
+  // Cancel and an inexact name are handled before the authenticated POST.
+  // Case, surrounding spaces and literal symbols must match the stored name.
+  const deleteClick=()=>element('#detail').onclick({target:{closest:()=>({dataset:{op:'delete',id:'two'}})}});
+  promptValue=null;
+  await deleteClick();
+  assert.equal(actionPosts.length,0);
+  for(const wrong of ['Второй','второй <тест>','Второй <тест> ']){
+    promptValue=wrong;await deleteClick();
+    assert.equal(actionPosts.length,0);
+    assert.match(element('#message').textContent,/Введи точное имя профиля.*Удаление отменено/);
+    assert.equal(response.users.length,2);
+  }
+  promptValue='Второй <тест>';
+  await deleteClick();
+  assert.deepEqual(actionPosts,[{op:'delete',id:'two',confirm_name:'Второй <тест>'}]);
+  assert.equal(response.users.length,1);
+  assert.match(element('#detail').innerHTML,/Первый/);
   fail=true;
   await vm.runInContext('refresh()',context);
   assert.match(element('#detail').innerHTML,/Нет свежих данных/);
@@ -132,5 +154,5 @@ require('./panelturn_view_vm.js')(require('node:path').join(__dirname,'../panel/
   response={...response,users:[]};
   await vm.runInContext('refresh()',context);
   assert.match(element('#detail').innerHTML,/Выдай первый ключ/);
-  console.log('PASS: AWG details selection, escaped names, offline/stale telemetry and deleted selection');
+  console.log('PASS: AWG details selection, escaped names, offline/stale telemetry and deleted selection, exact delete confirmation/no invalid POST');
 })().catch(error=>{console.error(error);process.exitCode=1;});
