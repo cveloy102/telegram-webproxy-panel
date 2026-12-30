@@ -141,6 +141,7 @@ dialog::backdrop{background:var(--backdrop)}
 [data-theme=light] .fc .rm-bad{color:#a12020;--number:#a12020}
 [data-theme=light] .fc .rm-warn{color:#885500;--number:#885500}
 #fsociety-preview .fc :is(input,textarea,select){background:var(--bg);color:var(--text);border:1px solid var(--divider);padding:9px}
+#fsociety-preview .fc :is(input,textarea)::placeholder{color:var(--muted);opacity:1}
 #fsociety-preview .fc input[type=checkbox]{width:18px;height:18px;padding:0;accent-color:var(--accent)}
 #fsociety-preview .fc .fc-user-top{flex-wrap:wrap;gap:5px}
 #fsociety-preview .fc .fc-grid>*{min-width:0}
