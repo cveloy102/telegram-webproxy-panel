@@ -47,19 +47,20 @@ def run(root,baseline):
         (tmp/'auth.json').write_text(json.dumps(dict(host='localhost',session_key=os.urandom(24).hex(),
             setup_hash=hashlib.sha256(b'local-setup').hexdigest(),setup_expires=time.time()+3600)))
         import app
-        fixture.install(tmp,stack)
+        st=fixture.install(tmp,stack)
         from flask import request
         host=dict(cpu=12,cores=2,uptime=10000,ram=[100,200],disk=[400,1000],net=[1,2],history=[],services={})
         def sample(*_):
             return dict(time=time.time(),entry=host,exit=dict(host,cpu=34),cascade=dict(enabled=True,name='Fixture exit'),rtt=15,down=False,labels={},rates={})
         from unittest.mock import patch
         stack.enter_context(patch.object(app.monitoring,'snapshot',sample))
-        requests=[]
+        requests=[];delay_post=[None]
         delay_state=[False]
         state_paths={'/control/api/state','/control/api/hy2/state','/control/api/awg/state','/control/api/qwdtt/state'}
         @app.app.before_request
         def observe():
             requests.append((request.path,request.headers.get('Sec-Fetch-Dest','')))
+            if request.method=='POST' and request.path==delay_post[0]:time.sleep(1.25)
             if delay_state[0] and request.path in state_paths:
                 time.sleep(.30)
             if request.path.startswith('/control/api/monitor'):
@@ -142,22 +143,10 @@ def run(root,baseline):
                     if os.environ.get('PANELTURN_SCREENSHOT_DIR') and w in (1440,390):
                         out=Path(os.environ['PANELTURN_SCREENSHOT_DIR']);out.mkdir(parents=True,exist_ok=True)
                         pg.locator('.fc-header').screenshot(path=str(out/f'header-{w}.png'))
-                # Management routes intentionally retain native form lifecycles.
-                # Their very first server response must already carry the live
-                # header (no blank shell awaiting the delayed telemetry API).
+                # Six management modules now use the same scoped route contract.
                 pg.set_viewport_size(dict(width=1280,height=900))
-                for path in ('cascade','backups','migration','updates','svalka','buferturn'):
-                    pg.click('.pt-menu')
-                    target=base+path
-                    with pg.expect_response(lambda r:r.url==target and r.request.resource_type=='document') as initial:
-                        pg.locator('#pt-menu a[href="/control/'+path+'"]').click()
-                    html=initial.value.text()
-                    assert 'id="rm-cluster"' in html and ('>12%</b>' in html or '>34%</b>' in html),path
-                    expect(pg.locator('#rm-open')).to_be_visible()
-                    expect(pg.locator('#rm-open .rm-dial').first.locator('b')).to_have_text(re.compile(r'^(12|34)%$'))
-                pg.locator('.fc-protocol[href="/control/hysteria"]').click()
-                expect(pg.locator('.fc-protocol[aria-current]')).to_have_attribute('href','/control/hysteria')
-                print('PASS: six management pages native with fresh telemetry in initial HTML',flush=True)
+                from panelturn_management import management
+                management(pg,base,st,requests,delay_post)
                 pg.reload();expect(pg.locator('.fc-protocol[aria-current]')).to_have_attribute('href','/control/hysteria')
                 ctx.clear_cookies();pg.locator('a.fc-protocol[href="/control/amnezia"]').evaluate('e=>e.click()')
                 expect(pg.locator('[name=password]')).to_be_visible()

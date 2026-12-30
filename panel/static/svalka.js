@@ -1,5 +1,5 @@
 'use strict';
-PanelView.define('svalka',function({document,fetch,setTimeout,setInterval,navigationGuard,onDispose}){
+PanelView.define('svalka',function({document,fetch,setTimeout,setInterval,navigationGuard,onDispose,hold}){
 const statusLine=document.querySelector('#svalka-status'),errorLine=document.querySelector('#svalka-error'),signup=document.querySelector('#svalka-signup'),list=document.querySelector('#svalka-users'),form=document.querySelector('#svalka-create');
 let current=null, busy=false;
 async function api(payload){
@@ -21,7 +21,7 @@ function lock(locked){
 }
 async function run(payload,done){
   if(busy||(payload&&!current))return false;
-  busy=true;lock(true);errorLine.textContent='';
+  const release=payload?hold():()=>{};busy=true;lock(true);errorLine.textContent='';
   try{render(await api(payload));if(done)statusLine.textContent=done;return true;}
   catch(e){
     errorLine.textContent=e.message;
@@ -29,7 +29,7 @@ async function run(payload,done){
       current=null;statusLine.textContent='Нет свежих данных СВАЛКИ. Проверим связь ещё раз.';statusLine.className='';
     }else{statusLine.textContent='Операция не выполнена.';statusLine.className='';}
     return false;
-  }finally{busy=false;lock(!current);}
+  }finally{busy=false;release();lock(!current);}
 }
 if(form){
   navigationGuard(()=>form.email.value.trim()||form.password.value ? 'Есть несохранённые данные аккаунта. Покинуть раздел и отбросить их?' : '');

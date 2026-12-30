@@ -28,16 +28,25 @@ def install(tmp, stack):
     telemetry.RUNTIME.mkdir()
     fix(awg_control,'key',lambda:base64.b64encode(os.urandom(32)).decode())
     fix(awg_control,'public_key',lambda v:v)
-    st=SimpleNamespace(fail=set(),issues=[],feeds={},sv_users=[],signup=False, backup={}, updates={},cascade={})
+    st=SimpleNamespace(fail=set(),issues=[],feeds={},sv_users=[],signup=False, backup={}, updates={},cascade={},migration={'phase':'running','services':['fixture'],'backup':{'uploaded':0}},management_ops=[])
     st.backup.update(folder='',recipient='',automatic=False,connected=False,running=False,pending=False,uploaded=0,error='')
     st.updates.update(current='0.8.0',tag='v0.8.0',available=False,checked=int(time.time()),history=[],job={})
     st.cascade.update(enabled=True,configured=True,host='192.0.2.12',name='Test exit',port=51820,last_check=None)
     def back(req):
         if 'backup' in st.fail: raise OSError('Fixture backup unavailable')
+        if req['op']!='status':st.management_ops.append(('backup',req['op']))
         if req['op']=='configure': st.backup.update({k:v for k,v in req.items() if k!='op'})
+        if req['op']=='connect':st.backup['connected']=True
         return st.backup.copy()
     fix(backup_routes,'helper',back)
-    fix(migration_routes,'helper',lambda r:dict(phase='running',services=['fixture'],backup=dict(uploaded=0)))
+    def migrate(req):
+        if 'migration' in st.fail:raise OSError('Fixture migration unavailable')
+        if req['op']!='migration_status':
+            assert req['confirm']=='fixture.example.invalid'
+            st.management_ops.append(('migration',req['op']))
+            st.migration['phase']='stopped' if req['op']=='migration_stop' else 'running'
+        return st.migration.copy()
+    fix(migration_routes,'helper',migrate)
     import cascade_control
     cr=tmp/'cascade';cr.mkdir()
     engine=cascade_control.Controller(cr,uids=[1001,1002])
@@ -61,6 +70,7 @@ def install(tmp, stack):
     def main(req):
         if req['op'].startswith('updates.'):
             if 'updates' in st.fail: raise OSError('Fixture updater unavailable')
+            if req['op']!='updates.status':st.management_ops.append(('updates',req['op']))
             return st.updates.copy()
         return tgctl.call(req)
     fix(app,'helper',main)
@@ -106,7 +116,14 @@ def install(tmp, stack):
     fix(svalka_routes,'call',sv)
     for i in [1,2]:st.feeds[f'0000000000004000800000000000000{i}']=f'Feed {i}'
     def bufer(path,m):
-        if m['op']=='list':return dict(feeds=[dict(id=k,name=v) for k,v in st.feeds.items()])
+        if m['op']=='list':
+            if 'bufer_state' in st.fail:raise buferturn_routes.Refusal('unavailable')
+            return dict(feeds=[dict(id=k,name=v) for k,v in st.feeds.items()])
+        if m['op']=='create':
+            st.management_ops.append(('bufer','create'))
+            uid=f'0000000000004000800000000000000{len(st.feeds)+1}'
+            st.feeds[uid]=m['name']
+            return dict(id=uid,name=m['name'],space=m['space'])
         if m['op']=='issue':
             st.issues.append((m['id'],m['space'],m['invite']))
             if 'bufer' in st.fail:raise buferturn_routes.Refusal('unavailable')

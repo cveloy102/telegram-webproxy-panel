@@ -1,5 +1,5 @@
 'use strict';
-PanelView.define('cascade',function({document,fetch,setInterval,navigationGuard}){
+PanelView.define('cascade',function({document,fetch,setInterval,navigationGuard,hold}){
 const $=id=>document.getElementById(id);
 let busy=false,current=null,loaded=false,previous=null,epoch=0;
 const config=$('cascade-config'), reply=$('cascade-reply');
@@ -33,10 +33,10 @@ async function refresh(){
     $('cascade-state').textContent='Нет свежих данных о каскаде.';for(const button of document.querySelectorAll('.fc-main button'))button.disabled=true;}
 }
 async function act(payload,message){
-  if(busy||!current)return;++epoch;busy=true;render(current);$('cascade-error').textContent='';$('cascade-message').textContent='Выполняется…';
+  if(busy||!current)return;const release=hold();++epoch;busy=true;render(current);$('cascade-error').textContent='';$('cascade-message').textContent='Выполняется…';
   try{const next=await api(payload);if(payload.op==='configure')loaded=false;if(payload.op==='pair')reply.value='';render(next);$('cascade-message').textContent=message;}
   catch(error){$('cascade-message').textContent='';$('cascade-error').textContent=error.message;}
-  finally{busy=false;await refresh();}
+  finally{busy=false;release();await refresh();}
 }
 $('cascade-config').addEventListener('submit',event=>{
   event.preventDefault();if(!current||busy||!previous)return;

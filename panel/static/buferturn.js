@@ -375,12 +375,12 @@ PanelView.define('buferturn',function({document,fetch,setTimeout,onWindow,onDisp
       render();
       return;
     }
-    const entry = pending, turn = generation;
+    const entry = pending, turn = generation, release=hold();
     busy = true;
     error('');
     render();
     try { await submitInvite(entry, turn); }
-    finally { busy = false; render(); }
+    finally { busy = false; release(); render(); }
   });
 
   nodes['paste-key'].addEventListener('click', async event => {

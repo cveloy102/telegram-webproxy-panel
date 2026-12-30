@@ -94,8 +94,8 @@
  function load(key,css=false){
   if(!css&&definitions.has(key))return Promise.resolve();
   const url=asset+key+(css?'.css':'.js');
-  if(css&&Array.from(document.querySelectorAll('link[rel=stylesheet]')).some(el=>el.getAttribute('href')===url))return Promise.resolve();
   if(loads.has(url))return loads.get(url);
+  if(css&&Array.from(document.querySelectorAll('link[rel=stylesheet]')).some(el=>el.getAttribute('href')===url))return Promise.resolve();
   const el=document.createElement(css?'link':'script');
   if(css){el.rel='stylesheet';el.href=url;el.media='not all'}else{el.src=url;el.async=true}
   const job=new Promise((ok,fail)=>{
@@ -125,7 +125,7 @@
    const entry=initialState.get(key);
    if(!entry||!root.querySelector(entry[1]))return {reads,ready:Promise.resolve()};
    function read(path,timeout=15000){
-    const signal=AbortSignal.any?AbortSignal.any([ctrl.signal,AbortSignal.timeout(timeout)]):ctrl.signal;
+    const signal=AbortSignal.any&&AbortSignal.timeout?AbortSignal.any([ctrl.signal,AbortSignal.timeout(timeout)]):ctrl.signal;
     // Keep the actual HTTP status and JSON parsing errors consumed by existing
     // API clients. This map belongs to exactly one navigation; its entries are
     // shared once with the mounted scope, then discarded.
@@ -162,7 +162,7 @@
   const native=()=>pop?location.replace(url):location.assign(url);
   if(!root||!key||!routes.has(active)||!root.querySelector('.fc-protocol')){native();return}
   clearPending();root.querySelector('#pt-menu[open]')?.close();
-  const originalReason=scope.leaveReason(), editEpoch=scope.edits,previousRevision=scope.revision;
+  const sourceScope=scope, originalReason=scope.leaveReason(), editEpoch=scope.edits,previousRevision=scope.revision;
   root.querySelector('.fc-navigation')?.setAttribute('aria-busy','true');
   root.querySelector('.fc-protocol[href="'+url.pathname+'"]')?.classList.add('pt-pending');
   try{
@@ -208,7 +208,13 @@
    const focus=incoming.querySelector('.fc-protocol[aria-current]')||incoming.querySelector('.fc-main h2');
    if(focus){if(focus.tagName==='H2')focus.tabIndex=-1;focus.focus({preventScroll:true})}
    window.scrollTo(0,0);
-  }catch(e){if(id===seq&&!ctrl.signal.aborted){ctrl.abort();native()}}
+  }catch(e){if(id===seq&&!ctrl.signal.aborted){
+   ctrl.abort();
+   // A slow failing read must not discard edits or in-flight writes.
+   if(scope===sourceScope&&(scope.writes||scope.holds||scope.revision!==previousRevision||scope.edits!==editEpoch)){
+    if(pop)restoreHistory(targetIndex);
+   }else native();
+  }}
   finally{if(id===seq){inflight=null;clearPending()}}
  }
  document.addEventListener('DOMContentLoaded',()=>{

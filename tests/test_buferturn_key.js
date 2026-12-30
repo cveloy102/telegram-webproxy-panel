@@ -59,7 +59,10 @@ const ctx = vm.createContext({document, window, location:{protocol:'https:'}, se
     return response({expiresAt:Date.now() + 3600000}, 201);
   }
 });
-require('./panelturn_view_vm.js')(path.resolve(__dirname, '../panel/static/buferturn.js'),ctx);
+ctx.navigationGuard=()=>{};ctx.hold=()=>()=>{};ctx.onWindow=(...args)=>window.addEventListener(...args);
+let dispose;ctx.onDispose=fn=>{dispose=fn};
+ctx.PanelView={define(name,fn){assert.equal(name,'buferturn');fn(ctx)}};
+vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../panel/static/buferturn.js'),'utf8'),ctx);
 const click = (id, props) => b(id).fire('click',props).done;
 const submit = () => b('issue').fire('submit').done;
 const change = (id, value) => { b(id).value = value; b(id).fire('change'); };

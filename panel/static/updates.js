@@ -1,5 +1,5 @@
 'use strict';
-PanelView.define('updates',function({document,fetch,setTimeout}){
+PanelView.define('updates',function({document,fetch,setTimeout,hold}){
 
   const el = name => document.getElementById('up-' + name);
   const page = el('page');
@@ -78,6 +78,7 @@ PanelView.define('updates',function({document,fetch,setTimeout}){
   }
   async function load(body) {
     if (busy) return;
+    const release=body?hold():()=>{};
     busy = true;
     clearTimeout(timer);
     try {
@@ -111,7 +112,7 @@ PanelView.define('updates',function({document,fetch,setTimeout}){
       if (Date.now() - disconnected > 300000)
         el('error').textContent = 'Сервер долго не отвечает. Проверь relay-panel status через SSH.';
       schedule(3000);
-    } finally {busy = false;}
+    } finally {busy = false;release();}
   }
   if (page) {
     el('check').onclick = () => {
