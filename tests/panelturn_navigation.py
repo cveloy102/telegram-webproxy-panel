@@ -147,13 +147,18 @@ def run(root,baseline):
         tmp=Path(work); fixture.configure(tmp)
         (tmp/'auth.json').write_text(json.dumps(dict(host='localhost',session_key=os.urandom(24).hex(),
             setup_hash=hashlib.sha256(b'local-setup').hexdigest(),setup_expires=time.time()+3600)))
+        from unittest.mock import patch
+        import backup_notify
+        # The app captures this daemon callback when registering icon routes.
+        # Set the same synthetic transport boundary as browser_panelturn
+        # before importing the real Flask application.
+        stack.enter_context(patch.object(backup_notify,'changed',lambda *a:None))
         import app
         st=fixture.install(tmp,stack)
         from flask import request
         host=dict(cpu=12,cores=2,uptime=10000,ram=[100,200],disk=[400,1000],net=[1,2],history=[],services={})
         def sample(*_):
             return dict(time=time.time(),entry=host,exit=dict(host,cpu=34),cascade=dict(enabled=True,name='Fixture exit'),rtt=15,down=False,labels={},rates={})
-        from unittest.mock import patch
         stack.enter_context(patch.object(app.monitoring,'snapshot',sample))
         requests=[];delay_post=[None]
         delay_state=[False];delay_artwork=[False];slow_artwork=[None]
