@@ -186,6 +186,20 @@ def run(tmp, stack):
                         if os.getenv('PT_SHOTS'):
                             pg.screenshot(path=str(Path(os.environ['PT_SHOTS'])/f'panel-{width}.png'))
                     assert pg.evaluate('document.documentElement.scrollWidth<=innerWidth'),(path,width)
+                    if path in ('amnezia','qwdtt'):
+                        if width<=800:
+                            pg.locator('#users button[data-user]').first.click()
+                            expect(pg.locator('.pt-detail-view')).to_be_visible()
+                        # A long route value must not shrink labels to one letter
+                        # per line while still passing document overflow checks.
+                        labels=pg.locator('#detail dl dt').evaluate_all("""nodes=>nodes.map(el=>{
+                           const range=document.createRange();range.selectNodeContents(el);
+                           return [el.getBoundingClientRect().width,range.getClientRects().length];
+                        })""")
+                        assert labels and min(w for w,n in labels)>=75 and max(n for w,n in labels)<=4,(path,width,labels)
+                        if width<=800:
+                            pg.keyboard.press('Escape')
+                            expect(pg.locator('.pt-detail-view')).to_be_hidden()
                     pg.click('.pt-menu')
                     expect(pg.locator('#pt-menu')).to_be_visible()
                     links=pg.locator('#pt-menu .fc-management-links a')
