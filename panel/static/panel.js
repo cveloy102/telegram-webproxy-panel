@@ -50,4 +50,5 @@ q('#new').onclick=()=>{show('<h3>Новый ключ</h3><form id="createform" c
 q('#cancel').onclick=()=>{q('#dialog').close();q('#dialogbody').replaceChildren();};
 q('#dialog').addEventListener('close',()=>q('#dialogbody').replaceChildren());
 q('#settings').onsubmit=async e=>{e.preventDefault();const f=e.target;try{await api('settings',Object.fromEntries(['networks','minutes','traffic_gb'].map(k=>[k,Number(f.elements[k].value)])));message('Настройки сохранены. Автоматических блокировок нет.');await refresh()}catch(error){message(error.message,true)}};
+q('#users').addEventListener('pt-filter-select',e=>{if(state?.users.some(x=>x.id===e.detail)&&!busy){selected=e.detail;render()}});
 refresh();setInterval(refresh,5000);

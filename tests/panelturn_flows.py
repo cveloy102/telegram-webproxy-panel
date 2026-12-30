@@ -9,12 +9,50 @@ def profiles(pg,base):
         pg.click('#new')
         form=pg.locator('#dialog form').last
         form.locator('[name=name]').fill(name)
-        if path=='qwdtt':form.locator('[name=hash]').fill('AbCdEfGh12345678')
+        if path=='qwdtt':
+            form.locator('[name=hash]').fill('AbCdEfGh12345678')
+            form.locator('[name=days]').fill('3')
         form.locator('button').last.click()
         row=pg.locator('#users [data-user]').filter(has_text=name)
         try: expect(row).to_have_count(1)
         except AssertionError:
             print('Profile create diagnostics:',path,pg.locator('#message').inner_text(),pg.locator('#dialog').get_attribute('open'),flush=True);raise
+        # Approved mockup search and status filters: do not classify missing
+        # service telemetry as online/offline, and keep the selected card in view.
+        search=pg.get_by_role('searchbox',name='Поиск клиентов')
+        filters=pg.get_by_label('Статус клиента')
+        all_rows=pg.locator('#users button[data-user]')
+        visible_rows=pg.locator('#users button[data-user]:visible')
+        search.fill(name)
+        expect(visible_rows).to_have_count(1)
+        expect(row).to_have_attribute('aria-pressed','true')
+        expect(pg.locator('#detail')).to_contain_text(name)
+        search.fill('no-such-fixture-profile')
+        expect(visible_rows).to_have_count(0)
+        expect(pg.get_by_text('Совпадений нет',exact=True)).to_be_visible()
+        expect(pg.locator('#detail')).to_be_hidden()
+        search.fill('')
+        expect(visible_rows).to_have_count(2)
+        expected={}
+        for el in all_rows.all():
+            status=el.locator('.fc-status').inner_text()
+            expected[el.get_attribute('data-user')]=status
+        for opt in ('online','offline','paused'):
+            filters.select_option(opt)
+            def wanted(label):
+                if opt=='online':return label=='● Онлайн' or label.startswith('● Подключено:')
+                if opt=='offline':return label in ('○ Офлайн','○ Не подключён')
+                return label in ('Ⅱ Приостановлен','Ⅱ Всё на паузе','Ⅱ Доступ отключён',
+                                 '× Приостановлен','× Прокси на паузе')
+            ids={k for k,label in expected.items() if wanted(label)}
+            expect(visible_rows).to_have_count(len(ids))
+            assert set(visible_rows.evaluate_all('rows=>rows.map(r=>r.dataset.user)'))==ids
+        if path=='qwdtt':
+            filters.select_option('soon')
+            expect(visible_rows).to_have_count(1)
+            expect(row).to_be_visible()
+        filters.select_option('all')
+        expect(visible_rows).to_have_count(2)
         row.click()
         uid=row.get_attribute('data-user')
         rename='[data-op=update]' if path=='qwdtt' else '[data-op=rename]' if path=='amnezia' else '[data-rename]'

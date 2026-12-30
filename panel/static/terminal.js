@@ -41,24 +41,46 @@
   const users=$('#users');
   if(!users)return;
   const search=document.createElement('input');
-  search.type='search';search.placeholder='Имя, группа или адрес';search.setAttribute('aria-label','Поиск клиентов');
+  search.type='search';search.placeholder='Имя, устройство, группа или IP';search.setAttribute('aria-label','Поиск клиентов');
   const filter=document.createElement('select');filter.setAttribute('aria-label','Статус клиента');
-  ['Все','Онлайн','Остальные'].forEach((t,i)=>filter.add(new Option(t,i)));
+  const options=[['all','Все'],['online','Онлайн'],['offline','Офлайн'],['paused','На паузе']];
+  if(location.pathname!=='/control/')options.push(['soon','До 7 дней']);
+  options.forEach(([value,label])=>filter.add(new Option(label,value)));
   const bar=document.createElement('div');bar.className='pt-filter';bar.append(search,filter);
-  const empty=document.createElement('p');empty.hidden=true;empty.textContent='Совпадений нет';
+  const empty=document.createElement('p');empty.hidden=true;empty.textContent='Совпадений нет';empty.setAttribute('role','status');
   users.before(bar);users.after(empty);
+  // Respect the actual status rendered by the protocol; a missing telemetry
+  // sample, expired key or pending route is neither confirmed online nor offline.
+  function status(el){
+   const text=el.querySelector('.fc-status')?.textContent.trim()||'';
+   if(text.startsWith('●'))return 'online';
+   if(text.startsWith('○'))return 'offline';
+   if(text.startsWith('Ⅱ')||text.startsWith('× Приостановлен')||text.startsWith('× Прокси на паузе'))return 'paused';
+   return 'unknown'
+  }
   function apply(){
-   const term=search.value.trim().toLowerCase();
-   let count=0;
-   for(const el of users.querySelectorAll('[data-user]')){
-    const off=!!el.querySelector('.fc-status.off');
-    el.hidden=!el.textContent.toLowerCase().includes(term)||(filter.value==='1'&&off)||(filter.value==='2'&&!off);
-    if(!el.hidden)count++
+   const term=search.value.trim().toLocaleLowerCase('ru'), now=Date.now()/1000;
+   const rows=Array.from(users.querySelectorAll('button[data-user]'));
+   const matches=rows.filter(el=>{
+    const identity=[el.querySelector('.fc-user-name')?.textContent,el.querySelector('.pt-model')?.textContent,
+      el.querySelector('.fc-user-sub')?.firstElementChild?.textContent].join(' ').toLocaleLowerCase('ru');
+    const expires=Number(el.dataset.ptExpires)||0;
+    const pass=filter.value==='all'||(filter.value==='soon'?expires>now&&expires<=now+7*86400:status(el)===filter.value);
+    el.hidden=!identity.includes(term)||!pass;
+    return !el.hidden
+   });
+   empty.hidden=matches.length>0||rows.length===0;
+   // Do not change the selected profile underneath an open editor, picker or
+   // mobile detail dialog. Once it closes, match the first visible profile.
+   const modal=document.querySelector('dialog[open]');
+   const detail=$('#detail');if(detail&&!modal)detail.hidden=rows.length>0&&!matches.length;
+   if(!modal&&matches.length&&!matches.some(el=>el.getAttribute('aria-pressed')==='true')){
+    users.dispatchEvent(new CustomEvent('pt-filter-select',{detail:matches[0].dataset.user}))
    }
-   empty.hidden=count>0||!users.childElementCount
   }
   search.oninput=filter.onchange=apply;
   new MutationObserver(apply).observe(users,{childList:true});
+  document.addEventListener('close',()=>setTimeout(apply,0),true);
   users.addEventListener('pt-ready',apply);
   apply()
  })
