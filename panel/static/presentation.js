@@ -1,6 +1,8 @@
+'use strict';
+PanelView.define('presentation',function({document,MutationObserver,matchMedia}){
 // Presentation only: keep the original controls, Flask routes and polling handlers.
-(() => {
- 'use strict';
+
+
  const $=s=>document.querySelector(s), mobile=matchMedia('(max-width:800px)');
  const menu=$('.pt-menu'),header=$('.fc-header'),logout=$('.fc-logout'),nav=$('.fc-navigation'),menuBox=$('#pt-menu');
  if(!menu||!header||!logout||!nav||!menuBox)return;
@@ -62,4 +64,4 @@
    const btn=document.createElement('button');btn.type='button';btn.className='fc-button';btn.textContent=items[i][1];btn.onclick=()=>select(i);buttonBar.append(btn);
  }
  main.querySelector('.fc-stats')?.after(buttonBar);select(0);
-})();
+});

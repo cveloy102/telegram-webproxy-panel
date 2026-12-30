@@ -1,4 +1,5 @@
 'use strict';
+PanelView.define('amnezia',function({document,fetch,setInterval,setTimeout}){
 const $=s=>document.querySelector(s), csrf=$('meta[name="csrf"]').content;
 let state=null, busy=false, downloadURL=null, selected=null;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -193,3 +194,4 @@ const date=u.expires?expiryDay(u.expires):'';modal(`<h2>Лимиты: ${esc(u.na
 if(op==='key')await showKey(u);
 };
 refresh();setInterval(()=>{if(!busy&&!$('#dialog').open)refresh();},5000);
+});

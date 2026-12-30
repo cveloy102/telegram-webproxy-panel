@@ -17,7 +17,7 @@ const response={users:[{id:'one',name:'Friend',grp:'Семья',enabled:true,all
 class FixedDate extends Date{static now(){return Date.UTC(2026,9,18,20);}}
 const context=vm.createContext({document:{querySelector:node,querySelectorAll:()=>[],addEventListener:(name,handler)=>{if(name==='click')click=handler;}},
   Date:FixedDate,Intl,console,setInterval(){},fetch:async()=>({ok:true,json:async()=>response})});
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../panel/static/hysteria.js'),'utf8'),context);
+require('./panelturn_view_vm.js')(path.join(__dirname,'../panel/static/hysteria.js'),context);
 (async()=>{
   await vm.runInContext('refresh()',context);
   await click({target:{closest:()=>({dataset:{limits:'one'}})}});

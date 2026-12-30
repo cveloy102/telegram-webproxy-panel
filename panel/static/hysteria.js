@@ -1,4 +1,5 @@
 'use strict';
+PanelView.define('hysteria',function({document,fetch,setInterval,setTimeout}){
 const q=s=>document.querySelector(s),csrf=q('meta[name=csrf]').content;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const bytes=n=>{if(n===null||n===undefined)return '—';if(!n)return '0 Б';const a=['Б','КБ','МБ','ГБ','ТБ'],i=Math.min(4,Math.floor(Math.log(n)/Math.log(1024)));return (n/1024**i).toLocaleString('ru-RU',{maximumFractionDigits:1})+' '+a[i]};
@@ -43,3 +44,4 @@ q('#new').onclick=()=>{show('<h3>Новый ключ</h3><form id="createform" c
 q('#global').onclick=()=>confirm(state.paused?'Включить все ключи?':'Приостановить все ключи?',state.paused?'Разрешённые ключи снова смогут подключаться.':'Все подключения Hysteria отключатся. Панель и другие сервисы останутся доступны.',{op:'global',paused:!state.paused});
 q('#serverform').elements.cover.onchange=coverRow;q('#serverform').onsubmit=e=>{e.preventDefault();const f=e.target;confirm('Применить настройки сервера?','Hysteria перезапустится. Если изменился порт или обфускация, заново передай пользователям ссылки из панели.',{op:'settings',port:Number(f.elements.port.value),cover:f.elements.cover.value,cover_url:f.elements.cover_url.value,obfs:f.elements.obfs.checked})};
 q('#cancel').onclick=()=>q('#dialog').close();q('#dialog').addEventListener('close',()=>q('#dialogbody').replaceChildren());q('#users').addEventListener('pt-filter-select',e=>{if(state?.users.some(x=>x.id===e.detail)&&!busy){selected=e.detail;render()}});refresh();setInterval(refresh,5000);
+});

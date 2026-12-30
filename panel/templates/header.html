@@ -1,29 +1,39 @@
-<link rel="stylesheet" href="/control/static/monitor.css">
-<script src="/control/static/monitor.js" defer></script>
-{% macro server_picker() -%}
-<div class="rm-picker" hidden>
-  <button type="button" aria-label="Предыдущий сервер">‹</button>
-  <strong aria-live="polite"></strong>
-  <button type="button" aria-label="Следующий сервер">›</button>
+<link rel="stylesheet" href="/control/static/{{ui_build}}/monitor.css">
+<script src="/control/static/{{ui_build}}/monitor.js" defer></script>
+{% set boot=monitor_header() %}
+{% set cascade=boot.get('cascade',{}) %}
+{% set enabled=cascade.get('enabled',false) %}
+{% set role='exit' if enabled and request.cookies.get('pt-monitor-role')=='exit' else 'entry' %}
+{% set host=boot.get(role) or {} %}
+{% if role=='exit' and boot.down %}{% set host={} %}{% endif %}
+{% set title=('ВЫХОД · '+cascade.name) if role=='exit' else 'ВХОД · RU' %}
+{% macro server_picker(compact=false) -%}
+<div class="rm-picker"{% if not enabled and not compact %} hidden{% endif %}>
+  <button type="button" aria-label="Предыдущий сервер"{% if not enabled %} disabled{% endif %}>‹</button>
+  <span class="rm-node"><strong aria-live="polite">{{ ('Вход' if role=='entry' else cascade.name) if compact else title }}</strong>
+    {% if compact %}<span class="rm-tunnel" aria-label="Состояние туннеля">{% if enabled and boot.down %}Обрыв{% elif enabled and boot.rtt is number %}{{boot.rtt|round|int}} мс{% elif cascade.unknown %}Нет данных{% elif enabled %}Нет замера{% else %}Один сервер{% endif %}</span>{% endif %}</span>
+  <button type="button" aria-label="Следующий сервер"{% if not enabled %} disabled{% endif %}>›</button>
 </div>
 {%- endmacro %}
 <header class="fc-header">
   <span class="fc-logo" aria-hidden="true"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></span>
   <div><div class="fc-brand">Panel<b>TURN_</b></div><div class="fc-label">ПАНЕЛЬ УПРАВЛЕНИЯ</div></div>
   <div class="fc-credit"><span>powered by</span><strong>LENCHA_</strong></div>
-  <div id="rm-cluster">
-    <div class="rm-top" hidden>{{ server_picker() }}<span class="rm-link"></span></div>
-    <button id="rm-open" type="button" aria-label="Открыть мониторинг сервера" aria-haspopup="dialog">
-      {% for label in ('CPU','RAM','ДИСК') %}
-      <span class="rm-dial">
-        <svg viewBox="0 0 66 66" aria-hidden="true" fill="none" stroke-width="4">
-          <circle cx="33" cy="33" r="30" stroke="#33363b"/>
-          <circle cx="33" cy="33" r="30" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 33 33)" stroke-linecap="round"/>
+  <div id="rm-cluster" data-initial='{{ boot|tojson }}'>
+    <div class="rm-top">{{ server_picker(true) }}</div>
+    <button id="rm-open" type="button" aria-label="Мониторинг {{title}}" aria-haspopup="dialog">
+      {% for label,key in [('CPU','cpu'),('RAM','ram'),('ДИСК','disk')] %}
+      {% set x=host.get(key) %}
+      {% set n=(x|round|int) if key=='cpu' and x is number else ((x[0]*100/x[1])|round|int if key!='cpu' and x and x[1]>0 else none) %}
+      <span class="rm-dial {{'rm-bad' if n is not none and n>=90 else 'rm-warn' if n is not none and n>=70 else 'rm-ok'}}">
+        <svg viewBox="0 0 40 40" aria-hidden="true" fill="none" stroke-width="4">
+          <circle cx="20" cy="20" r="17" stroke="var(--divider)"/>
+          <circle cx="20" cy="20" r="17" pathLength="100" stroke-dasharray="{{n or 0}} 100" transform="rotate(-90 20 20)"/>
         </svg>
-        <span><b>—</b><small>{{label}}</small></span>
+        <span><b>{{(n|string)+'%' if n is not none else '—'}}</b><small>{{label}}</small></span>
       </span>
       {% endfor %}
-      <span class="rm-net"><small>СЕТЬ · МБИТ/С</small><span>—</span></span><span aria-hidden="true">›</span>
+      <span class="rm-net"><small>СЕТЬ · МБИТ/С</small><span>{% if host.net %}{% for value in host.net %}<span class="{{'rm-down' if loop.first else 'rm-up'}}">{{'↓' if loop.first else '↑'}} {{'&lt;0,01'|safe if 0 < value < 0.01 else ('%g' % (value|round(2 if value < 1 else 1))).replace('.',',')}}</span> {% endfor %}{% else %}—{% endif %}</span></span><span aria-hidden="true">›</span>
     </button>
   </div>
   <button type="button" class="fc-button pt-theme" aria-label="Сменить тему">◐</button>

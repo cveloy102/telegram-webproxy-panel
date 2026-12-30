@@ -19,7 +19,7 @@
   return response
  };
  function sessionStorageSafe(){try{sessionStorage.setItem('pt-expired','1')}catch{}}
- document.addEventListener('DOMContentLoaded',()=>{
+ PanelView.define('terminal',function({document,MutationObserver,setTimeout}){
   const $=s=>document.querySelector(s);
   document.querySelectorAll('.pt-theme').forEach(el=>el.onclick=()=>{
    root.dataset.theme=root.dataset.theme==='light'?'dark':'light';

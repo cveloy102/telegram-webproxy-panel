@@ -1,11 +1,11 @@
-(() => {
 'use strict';
+PanelView.define('monitor',function({document,fetch,setInterval,MutationObserver,matchMedia,alive}){
 const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
 const protocol=({'/control/':'tg','/control/amnezia':'awg','/control/hysteria':'hy2','/control/qwdtt':'qwdtt'})[location.pathname]||'';
-const modal=$('#rm-modal'), dials=all('.rm-dial'), reduce=matchMedia('(prefers-reduced-motion: reduce)');
+const modal=$('#rm-modal'), dials=all('.rm-dial');
 let lastGood=0;
-let snapshot={}, exit=false, frame, current=[null,null,null], fetching=false;
-try{exit=sessionStorage.getItem('relay-monitor')==='exit'}catch{}
+let snapshot=JSON.parse($('#rm-cluster').dataset.initial), full=false, exit=document.cookie.split('; ').includes('pt-monitor-role=exit'),
+    fetching=false;
 const number=(n,d=1)=>Number.isFinite(n)?n.toLocaleString('ru-RU',{maximumFractionDigits:d}):'—';
 const speed=n=>n>0&&n<.01?'&lt;0,01':number(n,n<1?2:n>=100?0:1);
 const traffic=v=>Array.isArray(v)?'<span class="rm-down">↓ '+speed(v[0])+'</span> <span class="rm-up">↑ '+speed(v[1])+'</span>':'—';
@@ -29,28 +29,21 @@ function chart(rows,period,ceiling,end){
  };
  return '<svg class="rm-chart" viewBox="0 0 422 100" role="img" aria-label="График за '+(period/60)+' минут"><path d="M0 6H420M0 50H420M0 94H420" stroke="#42434a" stroke-dasharray="3 5"/>'+trace(1)+(period===300?trace(2):'')+'</svg><div class="rm-row rm-muted">'+clock(end-period)+'<span>'+clock(end)+'</span></div>';
 }
-function animate(target){
- cancelAnimationFrame(frame);
- const from=current.slice(), start=performance.now();
- function tick(now){
-  const x=reduce.matches?1:Math.min(1,Math.max(0,(now-start)/750));
-  dials.forEach((dial,i)=>{
-   const to=target[i], v=Number.isFinite(to)?(from[i]??0)+(to-(from[i]??0))*x*x*(3-2*x):null;
-   current[i]=v;
-   const n=Math.round(v);
-   dial.className='rm-dial '+tone(n);
-   dial.querySelector('b').textContent=v===null?'—':n+'%';
-   const circle=dial.querySelector('circle:last-child');
-   circle.setAttribute('stroke-dasharray',(v||0)+' 100');
-   circle.setAttribute('opacity',v?'1':'0');
-  });
-  if(x<1)frame=requestAnimationFrame(tick);
- }
- tick(start);
+function paint(target){
+ // Paint sampled values, not invented intermediate percentages. No rAF churn.
+ dials.forEach((dial,i)=>{
+  const v=Number.isFinite(target[i])?Math.round(target[i]):null, next=v===null?'—':v+'%';
+  dial.className='rm-dial '+tone(v);
+  if(dial.querySelector('b').textContent!==next)dial.querySelector('b').textContent=next;
+  const circle=dial.querySelector('circle:last-child');
+  circle.setAttribute('stroke-dasharray',(v||0)+' 100');
+  circle.setAttribute('opacity',v?'1':'0');
+ });
 }
 function details(host){
  if(!modal.open)return;
  $('#rm-services').replaceChildren();
+ if(host&&!full){$('#rm-body').textContent='Загружаем подробные измерения…';return}
  if(!host){
   $('#rm-body').textContent=exit?'Нет свежих данных с выхода':'Нет свежих данных сервера';
   return;
@@ -84,10 +77,13 @@ function display(){
  jump.textContent=blocked?'Каскад · обрыв':(stale||unknown)?'Каскад · нет данных':noExit?'Каскад · нет данных с выхода':enabled?'Каскад ●':'Каскад';
  jump.classList.toggle('rm-bad',!!blocked);
  const title=exit?'ВЫХОД · '+cascade?.name:'ВХОД · RU';
- $('.rm-top').hidden=!enabled;
+ const summary=$('.rm-tunnel'),known=Number.isFinite(rtt)&&rtt>=0;
+ summary.textContent=enabled?(down?'Обрыв':known?number(rtt,0)+' мс':'Нет замера'):unknown?'Нет данных':'Один сервер';
+ summary.className='rm-tunnel '+(blocked?'rm-bad':unknown||!enabled||!known?'rm-muted':rtt>=150?'rm-warn':'rm-down');
  all('.rm-picker').forEach(p=>{
-  p.hidden=!enabled;
-  p.querySelector('strong').textContent=title;
+  p.hidden=!enabled&&!p.closest('.rm-top');
+  for(const arrow of p.querySelectorAll('button'))arrow.disabled=!enabled;
+  p.querySelector('strong').textContent=p.closest('.rm-top')?(exit?cascade.name:'Вход'):title;
   p.title=title;
  });
  all('.rm-link').forEach(el=>{
@@ -101,7 +97,7 @@ function display(){
  const net=$('.rm-net>span');
  net.innerHTML=traffic(host?.net);
  net.classList.toggle('rm-wide',host?.net?.some(n=>n>=1000)??false);
- animate([host?.cpu,percent(host?.ram),percent(host?.disk)]);
+ paint([host?.cpu,percent(host?.ram),percent(host?.disk)]);
  details(host);
 }
 function userRates(){
@@ -154,7 +150,8 @@ if(users&&protocol){
 }
 all('.rm-picker button').forEach(b=>b.onclick=()=>{
  exit=!exit;
- try{sessionStorage.setItem('relay-monitor',exit?'exit':'entry')}catch{}
+ // Nonsecret UI preference; the next server-rendered page starts on the same node.
+ document.cookie='pt-monitor-role='+(exit?'exit':'entry')+'; Path=/control/; SameSite=Strict; Secure';
  display();
 });
 $('#rm-open').onclick=()=>{modal.showModal();display()};
@@ -172,11 +169,11 @@ async function refresh(){
  try{
   const resp=await fetch('/control/api/monitor?protocol='+protocol,{signal:AbortSignal.timeout(7000)});
   if(!resp.ok)throw Error();
-  snapshot=await resp.json();if(snapshot.entry&&!snapshot.down&&(!snapshot.cascade?.enabled||snapshot.exit))lastGood=Date.now();
+  snapshot=await resp.json();full=true;if(snapshot.entry&&!snapshot.down&&(!snapshot.cascade?.enabled||snapshot.exit))lastGood=Date.now();
  }catch{snapshot={cascade:snapshot.cascade}}
  finally{fetching=false}
- display();userRates();
+ if(alive()){display();userRates()}
 }
 document.addEventListener('visibilitychange',refresh);
-refresh();setInterval(refresh,5000);
-})();
+display();refresh();setInterval(refresh,5000);
+});

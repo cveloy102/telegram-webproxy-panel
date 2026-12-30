@@ -521,11 +521,23 @@ class PanelTests(unittest.TestCase):
             self.assertEqual(result.status_code,503)
             self.assertNotIn('ct2.fake',result.text)
 
+    def test_only_build_named_assets_are_immutable(self):
+        import app
+        url='https://proxy.example.com'
+        for name,code,cached in [(app.UI_BUILD+'/terminal.js',200,True),
+                (app.UI_BUILD+'/jetbrains-mono-medium.ttf',200,True),
+                ('wrong/terminal.js',404,False),(app.UI_BUILD+'/no-such.js',404,False),
+                ('terminal.js',200,False)]:
+            with self.client.get('/control/static/'+name,base_url=url) as response:
+                self.assertEqual(response.status_code,code)
+                self.assertEqual(response.headers['Cache-Control'],
+                    'private, max-age=31536000, immutable' if cached else 'no-store')
+
     def test_every_asset_a_template_links_is_served(self):
         # A page whose script or stylesheet is missing from the allowlist silently breaks (СВАЛКА page, 2026-11).
         names=set()
         for template in (BASE/'templates').glob('*.html'):
-            names|=set(re.findall(r'/control/static/([A-Za-z0-9_.-]+?)(?:\?[^"]*)?"',template.read_text(encoding='utf-8')))
+            names|=set(re.findall(r'/control/static/(?:\{\{ui_build\}\}/)?([A-Za-z0-9_.-]+?)(?:\?[^"]*)?"',template.read_text(encoding='utf-8')))
         self.assertIn('svalka.js',names)
         for name in sorted(names):
             with self.subTest(asset=name):

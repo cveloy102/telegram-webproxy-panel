@@ -1,5 +1,6 @@
-(() => {
-  'use strict';
+'use strict';
+PanelView.define('updates',function({document,fetch,setTimeout}){
+
   const el = name => document.getElementById('up-' + name);
   const page = el('page');
   const stages = ['Ожидание запуска', 'Скачивание и проверка подписи', 'Проверка сервера',
@@ -133,4 +134,4 @@
     };
   }
   load();
-})();
+});

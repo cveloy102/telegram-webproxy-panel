@@ -1,0 +1,105 @@
+"""Protocol navigation regression. Browser retains its normal HTTP cache.
+Optional argument is the baseline checkout for relative, local-only measurement."""
+import hashlib, json, logging, os, re, statistics, subprocess, sys, tempfile, time
+from pathlib import Path
+from contextlib import ExitStack
+from threading import Thread
+from urllib.parse import urlsplit
+from playwright.sync_api import sync_playwright,expect
+from werkzeug.serving import make_server
+
+def run(root,baseline):
+    sys.path[:0]=[str(root/'panel'),str(root/'tests')]
+    import panelturn_fixture as fixture
+    with tempfile.TemporaryDirectory() as work, ExitStack() as stack:
+        tmp=Path(work); fixture.configure(tmp)
+        (tmp/'auth.json').write_text(json.dumps(dict(host='localhost',session_key=os.urandom(24).hex(),
+            setup_hash=hashlib.sha256(b'local-setup').hexdigest(),setup_expires=time.time()+3600)))
+        import app
+        fixture.install(tmp,stack)
+        from flask import request
+        host=dict(cpu=12,cores=2,uptime=10000,ram=[100,200],disk=[400,1000],net=[1,2],history=[],services={})
+        import telemetry
+        def sample(*_):
+            return dict(time=time.time(),entry=host,exit=dict(host,cpu=34),cascade=dict(enabled=True,name='Fixture exit'),rtt=15,down=False,labels={},rates={})
+        from unittest.mock import patch
+        stack.enter_context(patch.object(app.monitoring,'snapshot',sample))
+        requests=[]
+        @app.app.before_request
+        def observe():
+            requests.append((request.path,request.headers.get('Sec-Fetch-Dest','')))
+            if request.path.startswith('/control/api/monitor'):
+                time.sleep(.32) # reproduce the case in which telemetry is slower than HTML
+        logging.getLogger('werkzeug').setLevel(logging.ERROR)
+        cert,key=tmp/'c.pem',tmp/'k.pem'
+        import shutil
+        openssl=shutil.which('openssl') or 'C:/Program Files/Git/usr/bin/openssl.exe'
+        subprocess.run([openssl,'req','-x509','-newkey','rsa:2048','-nodes','-days','1',
+            '-subj','/CN=localhost','-out',str(cert),'-keyout',str(key)],check=True,stderr=subprocess.PIPE)
+        srv=make_server('127.0.0.1',0,app.app,threaded=True,ssl_context=(str(cert),str(key)))
+        app.HOST='127.0.0.1:'+str(srv.server_port);base='https://'+app.HOST+'/control/'
+        Thread(target=srv.serve_forever,daemon=True).start();stack.callback(srv.shutdown)
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(channel=os.getenv('PANELTURN_BROWSER','chrome') or None,headless=True)
+            ctx=browser.new_context(ignore_https_errors=True,viewport=dict(width=1440,height=900))
+            pg=ctx.new_page();pg.set_default_timeout(7000)
+            ext=[];errors=[]
+            pg.on('request',lambda r: ext.append(r.url) if not r.url.startswith(base) and r.url.startswith('http') else None)
+            pg.on('pageerror',lambda e: errors.append(str(e)))
+            pg.goto(base);pg.fill('[name=code]','local-setup');pg.fill('[name=password]','temporary-browser-only')
+            pg.click('main form button');pg.fill('[name=otp]',app.otp(app.owner()['totp'],int(time.time())//30))
+            pg.click('main form button');pg.goto(base);pg.wait_for_selector('.fc-protocol')
+            pg.wait_for_selector('.rm-top:not([hidden])')
+            pg.evaluate("()=>{window.__navHeader=document.querySelector('.fc-header');window.__docCheck='stable'}")
+            # Warm one protocol, then measure those same codes again, sources on localhost.
+            times=[];paint=[];rects=[]
+            def change(path):
+                route='/control/'+path;mark=len(requests)
+                before=time.perf_counter()
+                pg.locator('a.fc-protocol[href="'+route+'"]').evaluate('e=>e.click()')
+                pg.wait_for_url(base+path,wait_until='domcontentloaded')
+                pg.wait_for_function("path=>document.querySelector('.fc-protocol[aria-current]')?.getAttribute('href')===path",arg=route)
+                vis=pg.locator('.rm-top').is_visible();d=time.perf_counter()
+                pg.wait_for_selector('.rm-top:not([hidden])');p=time.perf_counter()
+                return [round(1000*(d-before)),round(1000*(p-before)),vis]
+            for p in ['hysteria','amnezia','qwdtt','']:
+                change(p)
+            mark=len(requests)
+            for p in ['hysteria','amnezia','qwdtt','','hysteria','amnezia','qwdtt','']:
+                t,h,vis=change(p);times.append(t);paint.append(h);rects.append(vis)
+            captured=requests[mark:];docs=sum(dest=='document' for _,dest in captured);assets=sum('/static/' in path for path,d in captured)
+            same=pg.evaluate("window.__docCheck==='stable'&&window.__navHeader===document.querySelector('.fc-header')")
+            print(json.dumps(dict(baseline=baseline,changes=8,documents=docs,static_requests=assets,
+                timing_ms=times,header_ms=paint,visible_immediately=sum(rects),same_header=same,median_ms=statistics.median(times))),flush=True)
+            if not baseline:
+                assert docs==0 and same and all(rects),(docs,same,rects)
+                # Outgoing screen really unmounts. No previous pollers or names survive.
+                change('hysteria');change('amnezia');end=len(requests);pg.wait_for_timeout(5400)
+                assert not any('/hy2/state' in p for p,d in requests[end:]),requests[end:]
+                pg.go_back();pg.wait_for_url(base+'hysteria');expect(pg.locator('.fc-protocol[aria-current]')).to_have_attribute('href','/control/hysteria')
+                pg.go_forward();pg.wait_for_url(base+'amnezia');expect(pg.locator('.fc-protocol[aria-current]')).to_have_attribute('href','/control/amnezia')
+                expect(pg.locator('#users [data-user]').first).to_be_visible()
+                pg.click('.rm-top button:last-child');expect(pg.locator('.rm-top strong')).to_contain_text('Fixture exit')
+                change('hysteria');expect(pg.locator('.rm-top strong')).to_contain_text('Fixture exit')
+                docs0=sum(d=='document' for _,d in requests)
+                pg.locator('[data-tab=events]').click();pg.locator('[data-tab=keys]').click()
+                assert docs0==sum(d=='document' for _,d in requests)
+                for w in [1440,1200,1024,874,800,540,390,320]:
+                    pg.set_viewport_size(dict(width=w,height=880))
+                    geom=pg.evaluate("""() => {
+                      const b=s=>document.querySelector(s).getBoundingClientRect();
+                      const a=b('.rm-top'),c=b('#rm-open'),h=b('.fc-header');
+                      return [document.documentElement.scrollWidth<=innerWidth,a.height,c.height,
+                        Math.round(a.top+a.height/2-c.top-c.height/2),Math.round(h.height)]
+                    }""")
+                    assert geom[0] and geom[1]>0 and geom[2]>0,(w,geom)
+                    if w>=1000:assert abs(geom[3])<=4,(w,geom)
+                    print('geometry',w,geom)
+                pg.reload();expect(pg.locator('.fc-protocol[aria-current]')).to_have_attribute('href','/control/hysteria')
+                ctx.clear_cookies();pg.locator('a.fc-protocol[href="/control/amnezia"]').evaluate('e=>e.click()')
+                expect(pg.locator('[name=password]')).to_be_visible()
+            assert not errors,errors[:6]
+            assert not ext,ext[:3]
+            print('PASS protocol navigation',flush=True);browser.close()
+if __name__=='__main__':
+    run(Path(sys.argv[1]) if len(sys.argv)>1 else Path(__file__).resolve().parents[1],len(sys.argv)>1)

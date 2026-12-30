@@ -40,6 +40,30 @@ class PanelRequest(Flask.request_class):
 
 app = Flask(__name__)
 app.request_class = PanelRequest
+# Only these shipped, non-personal assets may use immutable browser caching.
+UI_ASSETS = ('navigation.js','terminal.css','terminal.js','presentation.js','devices.js','inter-display-black.ttf','inter-medium.ttf','jetbrains-mono-medium.ttf','updates.js','updates.css','panel.css','panel.js','monitor.js','monitor.css','hysteria.css','hysteria.js','amnezia.js','backups.js','backups.css','migration.js','cascade.js','cascade.css','svalka.js','svalka.css','buferturn.js','buferturn.css','qwdtt.js','favicon.svg','favicon.ico','apple-touch-icon.png')
+def ui_build_id():
+    digest = hashlib.sha256()
+    for name in sorted(UI_ASSETS):
+        digest.update(name.encode()+b'\0')
+        digest.update(hashlib.sha256((pathlib.Path(app.static_folder)/name).read_bytes()).digest())
+    return digest.hexdigest()[:20]
+
+UI_BUILD = ui_build_id()
+app.jinja_env.globals['ui_build'] = UI_BUILD
+
+def monitor_header():
+    # Same sampler and 16s freshness rule as the API; no helper RPC or network.
+    # Do not embed histories, services, profiles or their addresses in markup.
+    snapshot = monitoring.snapshot(None)
+    boot = {k:snapshot[k] for k in ('cascade','rtt','down','time') if k in snapshot}
+    for node in ('entry','exit'):
+        host = snapshot.get(node)
+        if isinstance(host,dict):
+            boot[node] = {k:host.get(k) for k in ('cpu','ram','disk','net')}
+    return boot
+
+app.jinja_env.globals['monitor_header'] = monitor_header
 app.secret_key = CONFIG['session_key']
 app.config.update(SESSION_COOKIE_NAME='relay_owner', SESSION_COOKIE_SECURE=True,
                   SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict',
@@ -158,7 +182,8 @@ def maintenance():
 
 @app.after_request
 def headers(response):
-    response.headers['Cache-Control']='no-store'
+    public_asset = request.endpoint=='versioned_asset' and response.status_code in (200, 206, 304)
+    response.headers['Cache-Control']='private, max-age=31536000, immutable' if public_asset else 'no-store'
     # Native form POSTs may send Origin:null under no-referrer.
     # Keep same-origin form provenance; do not disclose referrers externally.
     response.headers['Referrer-Policy']='same-origin'
@@ -470,11 +495,18 @@ def api_ack():
         conn.execute('UPDATE events SET ack=1 WHERE id=?',(data['id'],))
     return jsonify(ok=True)
 
-@app.get(PREFIX+'/static/<path:name>')
-def assets(name):
-    if name not in ('terminal.css','terminal.js','presentation.js','devices.js','inter-display-black.ttf','inter-medium.ttf','jetbrains-mono-medium.ttf','updates.js','updates.css','panel.css','panel.js','monitor.js','monitor.css','hysteria.css','hysteria.js','amnezia.js','backups.js','backups.css','migration.js','cascade.js','cascade.css','svalka.js','svalka.css','buferturn.js','buferturn.css','qwdtt.js','favicon.svg','favicon.ico','apple-touch-icon.png'):
+@app.get(PREFIX+'/static/<build>/<name>')
+def versioned_asset(build,name):
+    if build != UI_BUILD or name not in UI_ASSETS:
         abort(404)
     return app.send_static_file(name)
+
+@app.get(PREFIX+'/static/<path:name>')
+def assets(name):
+    if name not in UI_ASSETS:
+        abort(404)
+    return app.send_static_file(name)
+
 
 
 if not os.getenv('RELAY_TEST'):

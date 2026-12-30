@@ -1,5 +1,6 @@
-(() => {
- 'use strict';
+'use strict';
+PanelView.define('devices',function({document,fetch,MutationObserver,setTimeout}){
+
  const $=s=>document.querySelector(s);
  const protocol=({'/control/':'tg','/control/amnezia':'awg','/control/hysteria':'hy2','/control/qwdtt':'qwdtt'})[location.pathname];
  const users=$('#users'), detail=$('#detail'), pack=$('#pt-pack'), error=$('#pt-error');
@@ -217,4 +218,4 @@
  files.onchange=()=>add([...files.files]);
  pack.ondragover=e=>e.preventDefault();
  pack.ondrop=e=>{e.preventDefault();add([...e.dataTransfer.files])}
-})();
+});

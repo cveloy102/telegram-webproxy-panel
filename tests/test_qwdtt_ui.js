@@ -22,7 +22,7 @@ const context=vm.createContext({document:{querySelector:element},Intl,Date,Math,
     if(options.method==='POST'){posted.push([url,JSON.parse(options.body)]);if(url.endsWith('/key'))return {ok:true,json:async()=>({uri:'qwdtt://config?pass=secret',qr:'fake-qr'})};return {ok:true,json:async()=>({})};}
     return {ok:true,json:async()=>JSON.parse(JSON.stringify(response))};
   }});
-vm.runInContext(fs.readFileSync(require('node:path').join(__dirname,'../panel/static/qwdtt.js'),'utf8'),context);
+require('./panelturn_view_vm.js')(require('node:path').join(__dirname,'../panel/static/qwdtt.js'),context);
 (async()=>{
   await vm.runInContext('refresh()',context);
   assert.equal(element('#count-all').textContent,2);

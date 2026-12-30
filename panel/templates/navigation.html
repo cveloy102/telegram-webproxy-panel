@@ -36,11 +36,11 @@
  <label id="pt-device-label">Модель устройства<input id="pt-device" maxlength="96"></label>
  <select id="pt-kind" aria-label="Источник иконок"><option value="">Все иконки</option><option value="custom">Мои загрузки</option><option value="stock">Встроенные</option></select><div id="pt-grid"></div><div class="pt-foot"><div id="pt-error" role="status"></div><button id="pt-save" class="fc-button fc-primary">Применить</button></div>
 </dialog>
-<script defer src="/control/static/devices.js"></script>
-<script defer src="/control/static/presentation.js"></script>
+<script defer src="/control/static/{{ui_build}}/devices.js"></script>
+<script defer src="/control/static/{{ui_build}}/presentation.js"></script>
 <div id="pt-alert" role="status" hidden></div>
-<link rel="stylesheet" href="/control/static/updates.css">
-<script defer src="/control/static/updates.js"></script>
+<link rel="stylesheet" href="/control/static/{{ui_build}}/updates.css">
+<script defer src="/control/static/{{ui_build}}/updates.js"></script>
 <div id="up-notice" hidden>
   <a href="/control/updates"></a>
   <button type="button" aria-label="Скрыть уведомление">×</button>

@@ -22,7 +22,7 @@ if(url.endsWith('/key') && JSON.parse(options.body).format==='ru_beta'){
   return {ok:true,json:async()=>({filename:'Drug-RU-Beta.conf',enabled:true,conf:'beta config'})};
 }
 if(url.endsWith('/cascade/state'))return {ok:true,json:async()=>({name:exitName})};return {ok:true,json:async()=>url.endsWith('/key')?{...keyResponse,filename:JSON.parse(options.body).format==='amnezia'?'Drug.vpn':'Drug.conf'}:response};}});
-vm.runInContext(fs.readFileSync(require('node:path').join(__dirname,'../panel/static/amnezia.js'),'utf8'),context);
+require('./panelturn_view_vm.js')(require('node:path').join(__dirname,'../panel/static/amnezia.js'),context);
 (async()=>{
   await vm.runInContext('refresh()',context);
   assert.match(element('#detail').innerHTML,/Первый/);

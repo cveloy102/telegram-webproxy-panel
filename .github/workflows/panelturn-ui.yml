@@ -35,4 +35,4 @@ jobs:
           "$RUNNER_TEMP/pt-venv/bin/python" tests/test_panelturn_package.py
           "$RUNNER_TEMP/pt-venv/bin/python" tests/panelturn_upgrade_owner.py "$RUNNER_TEMP/pt-v080" "$RUNNER_TEMP/pt-tree"
           "$RUNNER_TEMP/pt-venv/bin/python" tests/browser_panelturn.py
-
+          "$RUNNER_TEMP/pt-venv/bin/python" tests/panelturn_navigation.py

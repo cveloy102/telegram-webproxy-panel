@@ -1,4 +1,5 @@
 'use strict';
+PanelView.define('qwdtt',function({document,fetch,setInterval,setTimeout}){
 const $=s=>document.querySelector(s), csrf=$('meta[name="csrf"]').content;
 let state=null, busy=false, selected=null, selectNew=false;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -74,3 +75,4 @@ if($('#new')){
  };
  refresh();setInterval(()=>{if(!busy&&!$('#dialog').open&&!document.hidden)refresh();},10000);
 }
+});
