@@ -20,7 +20,7 @@ TRACE="""() => {
   const users=document.querySelector('#users');
   const stateText={
     '/control/cascade':['#cascade-state','Каскад включён'],
-    '/control/backups':['#backup-status','Успешных выгрузок'],
+    '/control/backups':['#backup-status','Успешных загрузок'],
     '/control/migration':['#migration-state','Сервер работает'],
     '/control/updates':['#up-version','0.8.0'],
     '/control/svalka':['#svalka-status','Сервер работает'],
@@ -81,7 +81,7 @@ def main(simulate=False):
             ready()
             management={
                'cascade':('#cascade-state','Каскад включён'),
-               'backups':('#backup-status','Успешных выгрузок'),
+               'backups':('#backup-status','Успешных загрузок'),
                'migration':('#migration-state','Сервер работает'),
                'updates':('#up-version','0.8.0'),
                'svalka':('#svalka-status','Сервер работает'),
