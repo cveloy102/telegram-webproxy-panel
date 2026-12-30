@@ -1,7 +1,7 @@
 'use strict';
 PanelView.define('monitor',function({document,fetch,setInterval,MutationObserver,matchMedia,alive}){
 const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
-const protocol=({'/control/':'tg','/control/amnezia':'awg','/control/hysteria':'hy2','/control/qwdtt':'qwdtt'})[location.pathname]||'';
+const protocol=({'/control/telegram':'tg','/control/amnezia':'awg','/control/hysteria':'hy2','/control/qwdtt':'qwdtt'})[location.pathname]||'';
 const modal=$('#rm-modal'), dials=all('.rm-dial');
 let lastGood=0;
 let snapshot=JSON.parse($('#rm-cluster').dataset.initial), full=false, exit=document.cookie.split('; ').includes('pt-monitor-role=exit'),

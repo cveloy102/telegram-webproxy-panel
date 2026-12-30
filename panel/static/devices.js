@@ -2,7 +2,7 @@
 PanelView.define('devices',function({document,fetch,MutationObserver,setTimeout}){
 
  const $=s=>document.querySelector(s);
- const protocol=({'/control/':'tg','/control/amnezia':'awg','/control/hysteria':'hy2','/control/qwdtt':'qwdtt'})[location.pathname];
+ const protocol=({'/control/telegram':'tg','/control/amnezia':'awg','/control/hysteria':'hy2','/control/qwdtt':'qwdtt'})[location.pathname];
  const users=$('#users'), detail=$('#detail'), pack=$('#pt-pack'), error=$('#pt-error');
  const url='/control/api/device-icons', csrf=$('meta[name=csrf]').content;
  const show=$('#pt-show'), save=$('#pt-save'), upload=$('#pt-upload'), files=$('#pt-files'), model=$('#pt-device');

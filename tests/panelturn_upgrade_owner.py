@@ -36,7 +36,7 @@ def stage(tree, state, phase):
     client=panel.app.test_client()
 
     def token():
-        page=client.get('/control/',base_url=ORIGIN)
+        page=client.get('/control/',base_url=ORIGIN,follow_redirects=True)
         assert page.status_code == 200
         match=CSRF.search(page.get_data(as_text=True))
         assert match, 'no first-party CSRF input in auth page'

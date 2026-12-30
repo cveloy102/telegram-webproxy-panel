@@ -2,7 +2,7 @@
 // JS errors, upgrades and auth redirects keep the native server entry point.
 (() => {
  'use strict';
- const routes=new Map([['/control/','panel'],['/control/hysteria','hysteria'],
+ const routes=new Map([['/control/telegram','panel'],['/control/hysteria','hysteria'],
   ['/control/amnezia','amnezia'],['/control/qwdtt','qwdtt']]);
  const common=['monitor','devices','presentation','updates','terminal'];
  const definitions=new Map(), loads=new Map();

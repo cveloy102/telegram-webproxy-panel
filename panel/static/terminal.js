@@ -13,7 +13,7 @@
   if(response.status===401&&!expired){
    expired=true;
    sessionStorageSafe();
-   location.replace('/control/');
+   location.replace('/control/?next='+encodeURIComponent(location.pathname));
    throw Error('Сессия истекла');
   }
   return response
@@ -46,7 +46,7 @@
   search.setAttribute('aria-label','Поиск клиентов');
   const filter=document.createElement('select');filter.setAttribute('aria-label','Статус клиента');
   const options=[['all','Все'],['online','Онлайн'],['offline','Офлайн'],['paused','На паузе']];
-  if(location.pathname!=='/control/')options.push(['soon','До 7 дней']);
+  if(location.pathname!=='/control/telegram')options.push(['soon','До 7 дней']);
   options.forEach(([value,label])=>filter.add(new Option(label,value)));
   const bar=document.createElement('div');bar.className='pt-filter';bar.append(search,filter);
   const empty=document.createElement('p');empty.hidden=true;empty.textContent='Совпадений нет';empty.setAttribute('role','status');

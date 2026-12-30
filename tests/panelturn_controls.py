@@ -22,7 +22,7 @@ def controls(pg, base):
         return pg.evaluate("()=>fetch('/control/api/device-icons').then(r=>r.json()).then(j=>j.devices)")
     # All four profiles start unassigned. The fallback is a presentation choice.
     recorded = None
-    for protocol in ('','hysteria','amnezia','qwdtt'):
+    for protocol in ('telegram','hysteria','amnezia','qwdtt'):
         pg.goto(base+protocol)
         assert_default()
         current=metadata()

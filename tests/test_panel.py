@@ -132,7 +132,7 @@ class PanelTests(unittest.TestCase):
     def test_all_api_posts_reject_non_object_payload_without_server_errors(self):
         from unittest.mock import patch
         self.setup_owner();url='https://proxy.example.com'
-        page=self.client.get('/control/',base_url=url)
+        page=self.client.get('/control/telegram',base_url=url)
         token=re.search(r'name="csrf" content="([^"]+)"',page.text).group(1)
         headers={'Origin':url,'X-CSRF-Token':token}
         paths=('action','key','settings','ack','hy2/action','hy2/key','awg/action','awg/key','backup/action','migration/action','cascade/action')
@@ -156,9 +156,41 @@ class PanelTests(unittest.TestCase):
             for origin in ('https://evil.example',None):
                 self.assertEqual(self.client.post('/control/api/'+name,base_url=url,json={},headers={'Origin':origin} if origin else {}).status_code,403)
 
+    def test_default_dashboard_and_safe_return_after_auth(self):
+        from unittest.mock import patch
+        url='https://proxy.example.com'
+        self.setup_owner()
+        with patch.object(panel,'AWG_UNIT',root/'temporary-awg-unit'):
+            # No optional protocol installed: retain a useful TG-only landing.
+            self.assertTrue(self.client.get('/control/',base_url=url).headers['Location'].endswith('/control/telegram'))
+            (root/'temporary-awg-unit').touch()
+            self.assertTrue(self.client.get('/control/',base_url=url).headers['Location'].endswith('/control/amnezia'))
+            direct=self.client.get('/control/telegram',base_url=url)
+            self.assertEqual(direct.status_code,200)
+            self.assertIn('Telegram Web Proxy',direct.text)
+            self.assertNotIn('Свои люди. Свои ключи.',direct.text)
+        self.post('logout')
+        pending=self.client.get('/control/hysteria',base_url=url)
+        self.assertEqual(pending.status_code,302)
+        page=self.client.get(pending.headers['Location'],base_url=url)
+        self.assertIn('name="next" value="/control/hysteria"',page.text)
+        with panel.db() as conn:
+            conn.execute('INSERT INTO recovery VALUES(?)',(panel.recovery_hash('DEEPLINKTEST'),))
+        logged=self.post('login',password='a-long-test-password',otp='DEEPLINKTEST',next='/control/hysteria')
+        self.assertTrue(logged.headers['Location'].endswith('/control/hysteria'))
+        self.post('logout')
+        malicious=self.client.get('/control/?next=https://evil.example/',base_url=url)
+        self.assertIn('name="next" value=""',malicious.text)
+        with panel.db() as conn:
+            conn.execute('INSERT INTO recovery VALUES(?)',(panel.recovery_hash('REDIRECTTEST'),))
+        logged=self.post('login',password='a-long-test-password',otp='REDIRECTTEST',next='https://evil.example/')
+        self.assertEqual(logged.status_code,302)
+        self.assertTrue(logged.headers['Location'].endswith('/control/'))
+        self.assertNotIn('evil.example',logged.headers['Location'])
+
     def test_shared_navigation_highlights_current_protocol_or_management_page(self):
         self.setup_owner()
-        for path in ('/control/','/control/hysteria','/control/amnezia','/control/backups','/control/migration','/control/cascade'):
+        for path in ('/control/telegram','/control/hysteria','/control/amnezia','/control/backups','/control/migration','/control/cascade'):
             with self.subTest(path=path):
                 response=self.client.get(path,base_url='https://proxy.example.com')
                 self.assertEqual(response.status_code,200)
@@ -289,7 +321,7 @@ class PanelTests(unittest.TestCase):
                 conn.execute('DELETE FROM '+table)
         self.client.get('/control/',base_url='https://proxy.example.com')
     def post(self,path,**data):
-        page=self.client.get('/control/',base_url='https://proxy.example.com')
+        page=self.client.get('/control/',base_url='https://proxy.example.com',follow_redirects=True)
         token=re.search(r'(?:name="csrf" value|name="csrf" content)="([^"]+)"',page.text).group(1)
         return self.client.post('/control/'+path,base_url='https://proxy.example.com',
             headers={'Origin':'https://proxy.example.com'},data={'csrf':token,**data})
@@ -312,11 +344,11 @@ class PanelTests(unittest.TestCase):
         expires=parsedate_to_datetime(cookie['relay_owner']['expires']).timestamp()
         self.assertAlmostEqual(expires-issued,30*86400,delta=3)
         with patch('time.time',return_value=issued+29*86400):
-            response=self.client.get('/control/',base_url='https://proxy.example.com')
+            response=self.client.get('/control/',base_url='https://proxy.example.com',follow_redirects=True)
             self.assertNotIn('action="/control/login"',response.text)
             self.assertNotIn('Set-Cookie',response.headers)
         with patch('time.time',return_value=issued+31*86400):
-            response=self.client.get('/control/',base_url='https://proxy.example.com')
+            response=self.client.get('/control/',base_url='https://proxy.example.com',follow_redirects=True)
             self.assertIn('action="/control/login"',response.text)
     def test_auth_and_replay(self):
         self.assertEqual(self.client.get('/control/',base_url='https://proxy.example.com').headers['Referrer-Policy'],'same-origin')
@@ -467,7 +499,7 @@ class PanelTests(unittest.TestCase):
             auth={'Origin':url,'X-CSRF-Token':token}
             with patch.dict(os.environ,{'RELAY_BUFER_ADDRESS':''}):
                 self.assertEqual(self.client.get(api+'state',base_url=url).status_code,404)
-                self.assertNotIn('href="/control/buferturn"',self.client.get('/control/',base_url=url).text)
+                self.assertNotIn('href="/control/buferturn"',self.client.get('/control/telegram',base_url=url).text)
             self.assertEqual(self.client.post(api+'invitations',base_url=url,json=grant,
                 headers=dict(auth,Origin='https://foreign.example')).status_code,403)
             self.assertEqual(self.client.post(api+'invitations',base_url=url,json=grant,

@@ -5,10 +5,10 @@ from playwright.sync_api import expect
 def profiles(pg,base,navigate=None):
     def revisit(path):
         if navigate:
-            navigate('hysteria' if path=='' else '')
+            navigate('hysteria' if path=='telegram' else 'telegram')
             navigate(path)
         else: pg.reload()
-    for path in ('','hysteria','amnezia','qwdtt'):
+    for path in ('telegram','hysteria','amnezia','qwdtt'):
         name='Браузер-'+(path or 'telegram')
         navigate(path) if navigate else pg.goto(base+path)
         pg.click('#new')

@@ -75,7 +75,13 @@ def run(tmp, stack):
             pg.click('main form button')
             pg.fill('[name=otp]',app.otp(app.owner()['totp'],int(time.time())//30))
             pg.click('main form button')
+            recovery=pg.locator('pre.fc-key').inner_text().split()
+            assert len(recovery)==10
             pg.goto(base)
+            expect(pg).to_have_url(base+'amnezia')
+            expect(pg.locator('.fc-protocol[aria-current]')).to_have_attribute('href','/control/amnezia')
+            pg.goto(base+'telegram')
+            expect(pg.locator('.fc-heading h2').first).to_have_text('Telegram Web Proxy')
             expect(pg.locator('#users .fc-user')).to_have_count(1)
             controls(pg,base)
             profiles(pg,base)
@@ -177,7 +183,7 @@ def run(tmp, stack):
             pg.reload();expect(pg.locator('#users .pt-model')).to_have_text('Tablet New')
             for width in (1360,390,320):
                 pg.set_viewport_size(dict(width=width,height=950))
-                for path in ('amnezia','','hysteria','qwdtt','backups','cascade','updates','migration','svalka','buferturn'):
+                for path in ('amnezia','telegram','hysteria','qwdtt','backups','cascade','updates','migration','svalka','buferturn'):
                     pg.goto(base+path)
                     pg.evaluate('document.fonts.ready')
                     expect(pg.locator('.pt-menu')).to_be_visible()
@@ -230,10 +236,21 @@ def run(tmp, stack):
                     pg.keyboard.press('Escape')
             print('PASS: stale/no-exit/down/disabled/unknown/healthy sample, two-tab icon conflict',flush=True)
             workflows(pg,base,st)
-            pg.goto(base)
+            # A signed-out deep link returns to the same explicit protocol
+            # after owner login; expired sessions preserve the current route.
+            ctx.clear_cookies()
+            pg.goto(base+'telegram')
+            expect(pg.locator('[name=next]')).to_have_value('/control/telegram')
+            pg.fill('[name=password]','temporary-browser-only')
+            pg.fill('[name=otp]',recovery[0])
+            pg.click('main form button')
+            expect(pg).to_have_url(base+'telegram')
+            expect(pg.locator('.fc-heading h2').first).to_have_text('Telegram Web Proxy')
             ctx.clear_cookies()
             pg.evaluate("()=>{fetch('/control/api/monitor').catch(()=>{})}")
             expect(pg.locator('[name=password]')).to_be_visible()
+            expect(pg.locator('[name=next]')).to_have_value('/control/telegram')
+            print('PASS: default AmneziaWG, explicit Telegram route and secure signed-out deep link',flush=True)
             assert not errors,errors[:4]
             assert not external,external
             expected={('POST','api/device-icons',409),('POST','api/cascade/action',400),

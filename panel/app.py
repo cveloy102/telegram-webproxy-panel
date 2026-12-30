@@ -30,6 +30,23 @@ USAGE = pathlib.Path(os.getenv('RELAY_USAGE', '/var/lib/tproxy-accounting/usage.
 monitoring = Monitor(DATA)
 HOST = CONFIG['host']
 PREFIX = '/control'
+DASHBOARD_PAGES = frozenset(PREFIX+'/'+name for name in (
+    'telegram','amnezia','hysteria','qwdtt','cascade','backups','migration','updates','svalka','buferturn'))
+AWG_UNIT = pathlib.Path(os.getenv('RELAY_AWG_UNIT','/etc/systemd/system/relay-awg.service'))
+
+def auth_target():
+    value = request.form.get('next') if request.method=='POST' else request.args.get('next')
+    return value if value in DASHBOARD_PAGES else ''
+
+def auth_entry():
+    target=auth_target()
+    return PREFIX+'/?next='+quote(target,safe='/') if target else PREFIX+'/'
+
+def default_dashboard():
+    # Keep an unavailable but installed WG page reachable, while a genuine
+    # Telegram-only setup starts at its usable protocol instead of a dead tab.
+    return PREFIX+('/amnezia' if AWG_UNIT.is_file() else '/telegram')
+
 from device_icons import BASE as ICON_API, MAX_UPLOAD, register_icons
 
 class PanelRequest(Flask.request_class):
@@ -57,6 +74,7 @@ def ui_build_id():
 
 UI_BUILD = ui_build_id()
 app.jinja_env.globals['ui_build'] = UI_BUILD
+app.jinja_env.globals['auth_target'] = auth_target
 
 def monitor_header():
     # Same sampler and 16s freshness rule as the API; no helper RPC or network.
@@ -189,6 +207,8 @@ def protect():
             abort(403)
     if request.path.startswith(PREFIX+'/api/') and not authorized():
         abort(401)
+    if request.method in ('GET','HEAD') and request.path in DASHBOARD_PAGES and not authorized():
+        return redirect(PREFIX+'/?next='+quote(request.path,safe='/'))
     phase=migration_state().get('phase')
     backup_payload=request.get_json(silent=True)
     repair_backup=request.path==PREFIX+'/api/backup/action' and phase=='error' and isinstance(backup_payload,dict) and backup_payload.get('op') in ('configure','connect')
@@ -345,6 +365,11 @@ def home():
         return enrollment()
     if not authorized():
         return render_template('auth.html',mode='login',csrf=csrf(),error=None)
+    return redirect(auth_target() or default_dashboard())
+
+@app.get(PREFIX+'/telegram')
+def telegram_home():
+    if not authorized():return redirect(PREFIX+'/?next='+PREFIX+'/telegram')
     return render_template('index.html',csrf=csrf(),host=HOST)
 
 def enrollment(error=None):
@@ -386,7 +411,7 @@ def setup():
         except sqlite3.IntegrityError:
             abort(403)
     session.clear();session['enroll']=True;csrf()
-    return redirect(PREFIX+'/')
+    return redirect(auth_entry())
 
 @app.post(PREFIX+'/enroll')
 def enroll():
@@ -410,7 +435,7 @@ def login():
     password=request.form.get('password','')
     valid=value and len(password)<=256 and hmac.compare_digest(password_hash(password,value['salt']),value['hash'])
     if valid and not value['verified']:
-        session.clear();session['enroll']=True;csrf();return redirect(PREFIX+'/')
+        session.clear();session['enroll']=True;csrf();return redirect(auth_entry())
     code=request.form.get('otp','')
     verified=False
     if valid:
@@ -426,7 +451,7 @@ def login():
     with db() as conn:
         conn.execute('DELETE FROM failures WHERE ip=?',(request.remote_addr,))
     session.clear();session['owner']=True;session.permanent=True;csrf()
-    return redirect(PREFIX+'/')
+    return redirect(auth_target() or PREFIX+'/')
 
 @app.get(PREFIX+'/updates')
 def updates_page():

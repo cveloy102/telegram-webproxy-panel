@@ -13,9 +13,9 @@ def configure(tmp):
     os.environ.update(RELAY_TEST='1', RELAY_DATA=str(tmp), RELAY_USAGE=str(tmp/'usage'),
                       RELAY_MIGRATION_DATA=str(tmp/'migration'), RELAY_ROOT=str(tmp/'tg'),
                       RELAY_BUFER_ADDRESS='https://bufer.example.invalid', RELAY_BUFER_SOCKET='/test/no-socket',
-                      RELAY_BACKUP_SOCKET=str(tmp/'offline'), RELAY_QWDTT_UNIT=str(tmp/'q-unit'),
+                      RELAY_BACKUP_SOCKET=str(tmp/'offline'), RELAY_QWDTT_UNIT=str(tmp/'q-unit'), RELAY_AWG_UNIT=str(tmp/'awg-unit'),
                       RELAY_SVALKA_CREDENTIALS=str(tmp/'svalka.json'))
-    (tmp/'q-unit').touch()
+    (tmp/'q-unit').touch(); (tmp/'awg-unit').touch()
     (tmp/'svalka.json').write_text(json.dumps(dict(email='local@example.invalid',password='local-only',domain='svalka.example.invalid')))
 
 def install(tmp, stack):

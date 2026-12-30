@@ -61,10 +61,12 @@ def run(root,baseline):
                 vis=pg.locator('.rm-top').is_visible();d=time.perf_counter()
                 pg.wait_for_selector('.rm-top:not([hidden])');p=time.perf_counter()
                 return [round(1000*(d-before)),round(1000*(p-before)),vis]
-            for p in ['hysteria','amnezia','qwdtt','']:
+            telegram='' if baseline else 'telegram'
+            if not baseline:expect(pg).to_have_url(base+'amnezia')
+            for p in ['hysteria','amnezia','qwdtt',telegram]:
                 change(p)
             mark=len(requests)
-            for p in ['hysteria','amnezia','qwdtt','','hysteria','amnezia','qwdtt','']:
+            for p in ['hysteria','amnezia','qwdtt',telegram,'hysteria','amnezia','qwdtt',telegram]:
                 t,h,vis=change(p);times.append(t);paint.append(h);rects.append(vis)
             captured=requests[mark:];docs=sum(dest=='document' for _,dest in captured);assets=sum('/static/' in path for path,d in captured)
             same=pg.evaluate("window.__docCheck==='stable'&&window.__navHeader===document.querySelector('.fc-header')")
