@@ -57,6 +57,8 @@ class EntryMenus(unittest.TestCase):
         self.stack.enter_context(patch.object(setup,'open_install_lock',side_effect=lambda:open(self.folder/'lock','a')))
         self.stack.enter_context(patch.object(sys,'argv',['installer.py','--source',str(ROOT)]))
         self.stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+        self.real_prepare=setup.prepare_telegram_inputs
+        self.inputs=self.stack.enter_context(patch.object(setup,'prepare_telegram_inputs'))
         self.packages=self.stack.enter_context(patch.object(setup,'packages'))
         self.install=self.stack.enter_context(patch.object(setup,'install_files'))
         self.run=self.stack.enter_context(patch.object(setup,'run'))
@@ -103,6 +105,44 @@ class EntryMenus(unittest.TestCase):
         with patch('builtins.input',side_effect=['1','нет']):setup.main()
         self.assertEqual(self.state.read_bytes(),before)
         self.packages.assert_not_called();self.run.assert_not_called();self.install.assert_not_called()
+
+    def test_telegram_failure_precedes_packages_snapshot_and_stop(self):
+        self.existing(); before = self.state.read_bytes()
+        # Exercise the actual two-file fetch in both the manual and signed entry paths.
+        self.inputs.side_effect = self.real_prepare
+        def second_offline(url, path):
+            if url.endswith('getProxySecret'):
+                path.write_bytes(b's' * 128)
+            else:
+                raise RuntimeError('official upstream unavailable')
+        for signed in (False, True):
+            with self.subTest(signed=signed), contextlib.ExitStack() as st:
+                old = json.loads(before); old['version']='0.8.0'
+                self.state.write_text(json.dumps(old))
+                args = [*sys.argv, '--update']
+                if signed:
+                    args += ['--signed-target', 'v'+setup.VERSION]
+                    st.enter_context(patch('migration_state.exclusive',side_effect=contextlib.nullcontext))
+                st.enter_context(patch.object(sys,'argv',args))
+                state = self.state.read_bytes()
+                st.enter_context(patch.object(setup,'download',side_effect=second_offline))
+                st.enter_context(patch('builtins.input',side_effect=['да'] if not signed else AssertionError('unexpected prompt')))
+                with self.assertRaisesRegex(RuntimeError,'official upstream'):
+                    setup.main()
+                self.packages.assert_not_called(); self.run.assert_not_called()
+                self.backup.assert_not_called(); self.install.assert_not_called()
+                self.assertEqual(self.state.read_bytes(), state)
+
+    def test_busy_refresh_aborts_manual_update_before_mutating(self):
+        self.options['version']='0.8.0'; self.existing()
+        before = self.state.read_bytes()
+        with patch.object(sys,'argv',[*sys.argv,'--update']), patch('builtins.input',return_value='да'), \
+             patch('migration_state.exclusive',side_effect=ValueError('another operation is running')), \
+             self.assertRaisesRegex(ValueError,'another operation'):
+            setup.main()
+        self.inputs.assert_called_once_with(); self.packages.assert_not_called()
+        self.run.assert_not_called(); self.backup.assert_not_called(); self.install.assert_not_called()
+        self.assertEqual(self.state.read_bytes(), before)
 
     def test_failed_pre_update_backup_restarts_previous_panel(self):
         self.existing();before=self.state.read_bytes()

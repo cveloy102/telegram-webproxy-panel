@@ -489,12 +489,74 @@ def configure_conntrack():
     run('sysctl','-p',path)
 
 
-def install_files(source,options,work,candidate,mtproxy):
+TELEGRAM_INPUTS = (
+    ('proxy-secret', 'https://core.telegram.org/getProxySecret'),
+    ('proxy-multi.conf', 'https://core.telegram.org/getProxyConfig'),
+)
+
+
+def prepare_telegram_inputs():
+    """Fetch both official inputs. No cache, alternate URL, or write to /etc."""
+    pair = {}
+    with tempfile.TemporaryDirectory(prefix='relay-telegram-inputs-') as tmp:
+        for name, url in TELEGRAM_INPUTS:
+            path = P(tmp) / name
+            download(url, path)  # Existing HTTPS/cascade routing, retries and limits.
+            data = path.read_bytes()
+            if ((name == 'proxy-secret' and len(data) != 128) or
+                (name == 'proxy-multi.conf' and not (100 <= len(data) < 1048576
+                 and b'default ' in data and b'proxy_for ' in data))):
+                raise RuntimeError('Telegram отдал неверный формат конфигурации.')
+            pair[name] = data
+    return pair
+
+
+def install_telegram_inputs(pair, directory):
+    """Prepare both replacements before either rename; restore on partial I/O failure."""
+    directory = P(directory)
+    with tempfile.TemporaryDirectory(prefix='.relay-pair-', dir=directory) as tmp:
+        stage = P(tmp)
+        for name, _ in TELEGRAM_INPUTS:
+            previous = directory / name
+            target = stage / name
+            with target.open('xb') as f:
+                f.write(pair[name])
+                f.flush()
+                os.fsync(f.fileno())
+            shutil.chown(target, 'root', 'mtproxy')
+            target.chmod(0o640)
+            try:
+                mode = previous.lstat().st_mode
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(mode):
+                raise RuntimeError('Недопустимый тип установленного файла MTProxy.')
+            # Same-filesystem hard link preserves exact contents, owner and mode.
+            os.link(previous, stage / (name + '.previous'))
+        try:
+            for name, _ in TELEGRAM_INPUTS:
+                os.replace(stage / name, directory / name)
+        except (OSError, KeyboardInterrupt):
+            for name, _ in TELEGRAM_INPUTS:
+                if not (stage / name).exists():  # its rename succeeded
+                    previous = stage / (name + '.previous')
+                    if previous.exists():
+                        os.replace(previous, directory / name)
+                    else:
+                        (directory / name).unlink(missing_ok=True)
+            raise
+
+
+def install_files(source,options,work,candidate,mtproxy,telegram_inputs=None):
     from cascade_install import install_entry
     # A prepared tunnel can bootstrap Telegram config on a filtered RU network.
     if P('/etc/relay-cascade/state.json').exists():
         from cascade_control import Controller as Cascade
         cascade=Cascade();cascade.apply(cascade.read())
+    # Fresh installs may first have to bootstrap their prepared entry tunnel.
+    # Updates pass the validated in-memory pair obtained before any service stop.
+    if telegram_inputs is None:
+        telegram_inputs = prepare_telegram_inputs()
     directory(BASE);directory(BASE/'releases')
     release=BASE/'releases'/(VERSION+'-'+str(int(time.time())))
     shutil.copytree(source,release,ignore=shutil.ignore_patterns('.git','__pycache__','*.pyc'))
@@ -528,20 +590,17 @@ def install_files(source,options,work,candidate,mtproxy):
     write('/etc/tproxy-server/firewall.nft',FIREWALL)
     configure_conntrack()
     if not P('/srv/relay-site/index.html').exists():write('/srv/relay-site/index.html',render_site(options))
-    for name,url in [('proxy-secret','https://core.telegram.org/getProxySecret'),('proxy-multi.conf','https://core.telegram.org/getProxyConfig')]:
-        temp=work/name;download(url,temp)
-        content=temp.read_bytes()
-        if (name=='proxy-secret' and len(content)!=128) or (name=='proxy-multi.conf' and (b'default ' not in content or b'proxy_for ' not in content or len(content)<100)):
-            raise RuntimeError('Telegram вернул неожиданный формат конфигурации.')
-        shutil.copyfile(temp,P('/etc/mtproxy')/name);shutil.chown(P('/etc/mtproxy')/name,'root','mtproxy');(P('/etc/mtproxy')/name).chmod(0o640)
     route=json.loads(subprocess.check_output(['ip','-j','-4','route','get','149.154.175.50']))[0]
     local=route.get('prefsrc') or route.get('src')
     if not local:raise RuntimeError('Не удалось определить исходящий IPv4 сервера.')
     nat=f'--nat-info {ipaddress.IPv4Address(local)}:{options["ip"]}' if local!=options['ip'] else ''
     write('/etc/mtproxy/mtproxy.env',f'MTPROXY_WORKERS=1\nMTPROXY_MAX_CONNECTIONS=4096\nMTPROXY_NAT_ARGS="{nat}"\n',mode=0o640,group='mtproxy')
     # Both old binaries must be stopped before replacing their files/directories.
-    for name in ('mtproxy','tproxy-server'):
-        if P('/etc/systemd/system/'+name+'.service').exists():run('systemctl','stop',name)
+    # A previous-version refresh job can rewrite the config and restart MTProxy.
+    # Quiesce its timer/service before touching either input, also on legacy 0.8.
+    for unit in ('relay-refresh.timer', 'relay-refresh.service', 'mtproxy.service', 'tproxy-server.service'):
+        if P('/etc/systemd/system', unit).exists():run('systemctl','stop',unit)
+    install_telegram_inputs(telegram_inputs, P('/etc/mtproxy'))
     target=P('/opt/MTProxy')
     if target.exists():shutil.move(str(target),str(work/'previous-mtproxy'))
     shutil.copytree(mtproxy,target)
@@ -786,7 +845,8 @@ def main():
     if blocked():raise RuntimeError('Сервер остановлен для переезда, поэтому обновление не запустится. Вернуть его в работу: relay-panel migration resume. Состояние: relay-panel migration status.')
     with contextlib.ExitStack() as guards:
         from migration_state import exclusive
-        guards.enter_context(exclusive() if args.signed_target else mutation())
+        migration_guard = guards.enter_context(contextlib.ExitStack())
+        migration_guard.enter_context(exclusive() if args.signed_target else mutation())
         import fcntl
         lock=guards.enter_context(open_install_lock())
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -840,6 +900,23 @@ def main():
         if mode=='add' and update_state(existing,args)=='newer':print('  Заодно панель обновится до версии '+version_text(VERSION,args.revision_date)+'.')
         print('  Это займёт несколько минут. Не закрывай консоль до конца.')
         if not args.signed_target and ask('\nНачать? да / нет','нет',yes_no)!='да':print('Отменено. На сервере ничего не изменено.');return
+        # On an existing node, use its running, configured route. Do NOT reapply
+        # networking or go direct merely to make a preflight succeed. A failed
+        # upstream check leaves the old panel/traffic and its files untouched.
+        telegram_inputs = None
+        if existing:
+            try:
+                telegram_inputs = prepare_telegram_inputs()
+            except (OSError, ValueError, RuntimeError) as error:
+                raise RuntimeError('Не удалось подготовить официальные файлы Telegram до обновления. '
+                                   'Службы не остановлены. Проверьте доступ через текущий маршрут '
+                                   'и повторите обновление. ' + str(error)) from error
+            if not args.signed_target:
+                # The manual path previously had only a shared migration lock.
+                # Upgrade it non-blockingly before any side effect: installed
+                # refresh processes use the same lock, including the 0.8 worker.
+                migration_guard.close()
+                migration_guard.enter_context(exclusive())
         requested_buferturn=options.pop('buferturn_domain',None) if not existing else None
         directory('/etc/relay-panel',mode=0o700)
         if not existing:json_write(STATE,options,mode=0o600)
@@ -869,7 +946,7 @@ def main():
             try:
                 # The rollback archive must contain the previous protocol selection.
                 json_write(STATE,options,mode=0o600)
-                steps.next();install_files(args.source.resolve(),options,work,candidate,mtproxy)
+                steps.next();install_files(args.source.resolve(),options,work,candidate,mtproxy,telegram_inputs=telegram_inputs)
                 steps.next();activate()
                 health(options['domain'],public=False)
             except (Exception,KeyboardInterrupt):
