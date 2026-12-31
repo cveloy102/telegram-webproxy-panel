@@ -1,0 +1,15 @@
+'use strict';
+const assert=require('node:assert/strict');
+require('../panel/static/profile-order.js');
+const order=PanelProfiles.forView(), status=x=>x.online?'\u25cf':'\u25cb', ids=xs=>xs.map(x=>x.id);
+const data=[{id:'4',name:'D',last:0},{id:'3',name:'C',last:4},{id:'2',name:'B',last:9},{id:'1',name:'A',online:true,last:2}];
+assert.deepEqual(ids(order(data,status)),['1','2','3','4']);
+data[3].online=false;data[0].online=true;
+assert.deepEqual(ids(order(data,status)),['1','2','3','4']);
+assert.deepEqual(ids(order([{id:'5',name:'A',online:true},...data].reverse(),status)),['1','2','3','4','5']);
+assert.deepEqual(ids(order(data.slice(0,3),status)),['2','3','4']);
+assert.deepEqual(ids(PanelProfiles.forView()(data,status)),['4','2','3','1']);
+const ties=[{id:'z',name:'A',last:4},{id:'a',name:'A',last:4},{id:'v',name:'B',last:Infinity}];
+assert.deepEqual(ids(PanelProfiles.forView()(ties,status)),['a','z','v']);
+assert.deepEqual(ids(ties),['z','a','v']);
+console.log('PASS: snapshot order, add, remove, genuine fresh entry, invalid timestamps, deterministic ties');

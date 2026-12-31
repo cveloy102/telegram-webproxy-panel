@@ -1,5 +1,6 @@
 'use strict';
 PanelView.define('qwdtt',function({document,fetch,setInterval,setTimeout,motion}){
+const orderProfiles=PanelProfiles.forView();
 const $=s=>document.querySelector(s), csrf=$('meta[name="csrf"]').content;
 let state=null, busy=false, selected=null, selectNew=false;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -23,7 +24,7 @@ function routeText(){
  return r.mode==='ru_split'?'Российские сайты напрямую, остальное через каскад':'Весь трафик через каскад';
 }
 function render(){
- const list=state.profiles,p=list.find(x=>x.id===selected)||list[0];selected=p?.id||null;
+ const list=orderProfiles(state.profiles,status),p=list.find(x=>x.id===selected)||list[0];selected=p?.id||null;
  $('#new').disabled=busy||!state.online;$('#empty').hidden=list.length!==0;
  $('#count-all').textContent=list.length;$('#count-active').textContent=list.filter(x=>!x.is_deactivated).length;
  $('#count-online').textContent=state.online?list.reduce((n,x)=>n+(x.active_devices||0),0):'—';
@@ -34,7 +35,7 @@ function render(){
  $('#routing-status').textContent=routeText()+(r.error?'. '+r.error:'');
  if(document.activeElement!==$('#routing-mode'))$('#routing-mode').value=r.mode;
  $('#routing-save').disabled=busy;
- $('#users').innerHTML=list.map(x=>`<button class="fc-user" data-pt-expires="${Number(x.expires_at)||0}" data-user="${x.id}" aria-pressed="${selected===x.id}"><span class="fc-user-top"><span class="fc-user-name">${esc(x.label)}</span><span class="fc-status ${state.online&&x.active_devices&&!x.is_deactivated?'':'off'}">${esc(status(x))}</span></span><span class="fc-user-sub"><span>Устройств: ${x.bound_devices} из ${x.max_devices}</span><span>↓↑ ${bytes((x.down_bytes||0)+(x.up_bytes||0))}</span></span><span class="fc-user-sub">${x.expires_at?'До '+date(x.expires_at):'Без срока'}</span><span class="rm-speed" data-rm-user="${x.id}"></span></button>`).join('');
+ PanelProfiles.draw($('#users'),list.map(x=>`<button class="fc-user" data-pt-expires="${Number(x.expires_at)||0}" data-user="${x.id}" aria-pressed="${selected===x.id}"><span class="fc-user-top"><span class="fc-user-name">${esc(x.label)}</span><span class="fc-status ${state.online&&x.active_devices&&!x.is_deactivated?'':'off'}">${esc(status(x))}</span></span><span class="fc-user-sub"><span>Устройств: ${x.bound_devices} из ${x.max_devices}</span><span>↓↑ ${bytes((x.down_bytes||0)+(x.up_bytes||0))}</span></span><span class="fc-user-sub">${x.expires_at?'До '+date(x.expires_at):'Без срока'}</span><span class="rm-speed" data-rm-user="${x.id}"></span></button>`).join(''));
  $('#events').innerHTML=state.events.length?state.events.map(e=>`<div class="fc-event"><time>${date(e.time)}</time><div><strong>${esc(e.action)}</strong>${e.label?' — '+esc(e.label):''}</div></div>`).join(''):'<p class="fc-muted">Пока пусто.</p>';
  if(!p){$('#detail').innerHTML='<h3>Создай первый профиль</h3>';return;}
  const left=days(p),actions=[['key','Ссылка / QR'],['update','Изменить'],['extend','Продлить'],[p.is_deactivated?'activate':'deactivate',p.is_deactivated?'Включить':'Отключить'],...(p.bound_devices?[['unbind','Отвязать устройства']]:[]),['delete','Удалить']];

@@ -55,10 +55,7 @@ def icon_geometry(pg, base):
             pg.set_viewport_size(dict(width=width,height=950))
             result=measure(pg,path)
             assert abs(result['delta'])<=1 and result['inside'] and result['noOverlap'],(path,art,width,result)
-            if result['offline']:
-                assert result['filter']=='grayscale(1)' and abs(float(result['opacity'])-.66)<.01,(path,art,width,result)
-            else:
-                assert result['filter']=='none' and result['opacity']=='1',(path,art,width,result)
+            assert result['filter']=='none' and result['opacity']=='1',(path,art,width,result)
             assert pg.evaluate('document.documentElement.scrollWidth<=innerWidth'),(path,art,width)
             if path=='amnezia':assert 'pt-awg-row' in result['parent'],result
         print('ICON centering',path,art,'×',len(WIDTHS),'desktop/mobile widths',flush=True)

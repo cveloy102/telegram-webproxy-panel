@@ -18,6 +18,7 @@ from panelturn_flows import profiles, workflows
 from panelturn_controls import controls
 from panelturn_management_races import management_races
 from panelturn_icon_geometry import icon_geometry
+from panelturn_profile_order import profile_order
 from panelturn_layout import protocol_header_geometry, migration_geometry
 from panelturn_cascade_led import cascade_led
 
@@ -87,6 +88,8 @@ def run(tmp, stack):
             pg.goto(base+'telegram')
             expect(pg.locator('.fc-heading h2').first).to_have_text('Telegram Web Proxy')
             expect(pg.locator('#users .fc-user')).to_have_count(1)
+            profile_order(pg,base)
+            pg.goto(base+'telegram')
             controls(pg,base)
             icon_geometry(pg,base)
             protocol_header_geometry(pg,base,st)

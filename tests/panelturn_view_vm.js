@@ -2,6 +2,7 @@
 const fs=require('node:fs'),vm=require('node:vm');
 module.exports=function mountViewSource(file,ctx){
  let factory;
+ vm.runInContext(fs.readFileSync(require('node:path').join(__dirname,'../panel/static/profile-order.js'),'utf8'),ctx);
  ctx.PanelView={define(name,fn){factory=fn}};
  ctx.motion??=null;ctx.navigationGuard??=()=>{};ctx.onDispose??=()=>{};ctx.hold??=()=>()=>{};ctx.alive??=()=>true;
  ctx.onWindow??=(...args)=>ctx.window?.addEventListener(...args);
