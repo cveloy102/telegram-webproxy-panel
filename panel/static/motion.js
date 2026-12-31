@@ -4,6 +4,9 @@
  const ease='cubic-bezier(.2,.8,.2,1)', spring='cubic-bezier(.2,.85,.35,1.08)';
  window.PanelMotion={create(ctx){
   const root=ctx.root, media=ctx.matchMedia('(prefers-reduced-motion: reduce)');
+  // Some controllers serialize SQLite booleans as 0/1. Reject unknown
+  // values rather than turning a truthy string into a confirmed transition.
+  const flag=v=>v===true||v===1?true:v===false||v===0?false:null;
   const q=s=>root.querySelector(s), rows=()=>Array.from(root.querySelectorAll('#users button[data-user]'));
   const animations=new Set(), ghosts=new Set();let serial=0, frame=0, cascadeDue=0, cascadeAnchor=null, closed=false;
   const enabled=()=>!closed&&ctx.alive()&&!media.matches&&!document.hidden;
@@ -52,8 +55,8 @@
    const list=rows(),positions=new Map(list.map(el=>[el.dataset.user,cardRect(el)]).filter(([,r])=>r));
    const dialog=q('#dialog[open]'), source=rect(dialog?.querySelector('form button[type=submit],form button.fc-primary,.fc-primary'))||rect(dialog);
    return {seq:serial,at:performance.now(),op:p.op,id:p.id,name:typeof p.name==='string'?p.name.trim():null,group:p.group,
-    enabled:p.enabled,paused:p.paused,oldPaused:paused,ids:new Set((old||[]).map(x=>x.id)),
-    old:(old||[]).find(x=>x.id===p.id)?.enabled,oldDeactivated:(old||[]).find(x=>x.id===p.id)?.is_deactivated,positions,source};
+    enabled:flag(p.enabled),paused:flag(p.paused),oldPaused:flag(paused),ids:new Set((old||[]).map(x=>x.id)),
+    old:flag((old||[]).find(x=>x.id===p.id)?.enabled),oldDeactivated:flag((old||[]).find(x=>x.id===p.id)?.is_deactivated),positions,source};
   }
   function finish(ticket,result,state){
    if(!ticket||ticket.seq!==serial||!enabled()||!state||!result||result.ok===false||result.notice)return;
@@ -70,11 +73,11 @@
    }else if(op==='delete'){
     if(!ticket.ids.has(id)||next.some(x=>x.id===id))return;
    }else if(op==='global'){
-    if(ticket.oldPaused===ticket.paused||state.paused!==ticket.paused)return;
+    if(ticket.paused===null||ticket.oldPaused===null||ticket.oldPaused===ticket.paused||flag(state.paused)!==ticket.paused)return;
    }else{
     const x=next.find(x=>x.id===id);if(!x)return;
-    if(op==='toggle'&&(ticket.old===ticket.enabled||x.enabled!==ticket.enabled))return;
-    if(op!=='toggle'&&(ticket.oldDeactivated===(op==='deactivate')||x.is_deactivated!==(op==='deactivate')))return;
+    if(op==='toggle'&&(ticket.old===null||ticket.enabled===null||ticket.old===ticket.enabled||flag(x.enabled)!==ticket.enabled))return;
+    if(op!=='toggle'&&(ticket.oldDeactivated===null||ticket.oldDeactivated===(op==='deactivate')||flag(x.is_deactivated)!==(op==='deactivate')))return;
     target=id;
    }
    // Filter/decoration MutationObservers run before this paint. No deferred

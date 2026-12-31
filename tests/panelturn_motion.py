@@ -68,6 +68,21 @@ def exercise(pg,base,st):
         assert all(x['hidden']=='true' and x['inert'] and not x['text'] for x in data)
         wait('pt-land',n+1)
         assert pg.evaluate("window.__motion.filter(x=>x.id==='pt-land').at(-1).row")==uid
+        # Backend state flags can be SQLite integer 0/1 or JSON booleans.
+        # Both disabled and enabled confirmations must pulse, never on a poll.
+        row.click()
+        pg.set_viewport_size(dict(width=1440,height=1650))
+        for disable in (True,False):
+            n=count('pt-toggle')
+            btn={'telegram':'[data-toggle]','hysteria':'[data-toggle]',
+                 'amnezia':'[data-op=toggle]',
+                 'qwdtt':'[data-op='+('deactivate' if disable else 'activate')+']'}[path]
+            pg.locator('#detail '+btn).click()
+            if path in ('telegram','hysteria'):pg.locator('#confirm').click()
+            wait('pt-toggle',n+1)
+            label=row.locator('.fc-status').inner_text()
+            assert ('Приостановлен' in label or 'Доступ отключён' in label)==disable,(path,label)
+        pg.set_viewport_size(dict(width=1440,height=1152))
         # The real QR and copy confirmation remain usable, not screenshots.
         row.click()
         btn={'telegram':'[data-share]','hysteria':'[data-share]','amnezia':'[data-op=key]','qwdtt':'[data-op=key]'}[path]
