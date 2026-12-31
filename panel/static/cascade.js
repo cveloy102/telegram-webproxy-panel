@@ -34,7 +34,7 @@ async function refresh(){
 }
 async function act(payload,message){
   if(busy||!current)return;const release=hold();++epoch;busy=true;readError='';render(current);$('cascade-error').textContent='';$('cascade-message').textContent='Выполняется…';
-  try{const next=await api(payload);if(payload.op==='configure')loaded=false;if(payload.op==='pair')reply.value='';render(next);if(payload.op==='enable'||payload.op==='check')motion?.armCascade(next);else motion?.cancel();$('cascade-message').textContent=message;}
+  try{const next=await api(payload);if(payload.op==='configure')loaded=false;if(payload.op==='pair')reply.value='';render(next);if(payload.op==='enable'||payload.op==='check')motion?.armCascade(next,$(payload.op==='enable'?'cascade-enable':'cascade-test'));else motion?.cancel();$('cascade-message').textContent=message;}
   catch(error){$('cascade-message').textContent='';$('cascade-error').textContent=error.message;}
   finally{busy=false;release();await refresh();}
 }

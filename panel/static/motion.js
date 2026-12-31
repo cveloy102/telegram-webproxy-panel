@@ -5,10 +5,10 @@
  window.PanelMotion={create(ctx){
   const root=ctx.root, media=ctx.matchMedia('(prefers-reduced-motion: reduce)');
   const q=s=>root.querySelector(s), rows=()=>Array.from(root.querySelectorAll('#users button[data-user]'));
-  const animations=new Set(), ghosts=new Set();let serial=0, frame=0, cascadeDue=0, closed=false;
+  const animations=new Set(), ghosts=new Set();let serial=0, frame=0, cascadeDue=0, cascadeAnchor=null, closed=false;
   const enabled=()=>!closed&&ctx.alive()&&!media.matches&&!document.hidden;
-  function cancel(){
-   serial++;cascadeDue=0;
+  function cancel(keepCascade=false){
+   serial++;if(keepCascade!==true){cascadeDue=0;cascadeAnchor=null}
    if(frame){cancelAnimationFrame(frame);frame=0}
    for(const a of animations)a.cancel();animations.clear();
    for(const g of ghosts)g.remove();ghosts.clear();
@@ -17,7 +17,7 @@
   media.addEventListener('change',cancel);
   ctx.onWindow('resize',cancel);
   // A filter change or scrolling invalidates recorded viewport geometry.
-  ctx.onWindow('scroll',cancel,{passive:true,capture:true});
+  ctx.onWindow('scroll',()=>cancel(true),{passive:true,capture:true});
   ctx.document.addEventListener('visibilitychange',()=>{if(document.hidden)cancel()});
   const filter=e=>{if(e.target.closest?.('.pt-filter'))cancel()};
   root.addEventListener('input',filter);root.addEventListener('change',filter);
@@ -143,17 +143,27 @@
    animate(el,[{transform:'scale(.97)'},{transform:'scale(1.025)',offset:.58},{transform:'scale(1)'}],185,'copy',spring);
   }
   function switchUser(el){if(enabled())el?.classList.add('pt-user-switched')}
-  function armCascade(state){if(enabled()&&state?.enabled&&state.last_check?.ok&&!state.error)cascadeDue=performance.now()+8000}
+  function armCascade(state,trigger){if(enabled()&&state?.enabled&&state.last_check?.ok&&!state.error){cascadeDue=performance.now()+8000;cascadeAnchor=trigger}}
   function observeCascade(indicator){
-   if(!cascadeDue)return;if(performance.now()>cascadeDue){cascadeDue=0;return}
+   if(!cascadeDue)return;if(performance.now()>cascadeDue){cascadeDue=0;cascadeAnchor=null;return}
    if(indicator.state!=='healthy')return;
    cascadeDue=0;
+   const anchor=cascadeAnchor;cascadeAnchor=null;
+   let visibleLED=false;
    for(const el of root.querySelectorAll('[data-cascade-state=healthy] .pt-cascade-led')){
-    if(rect(el))animate(el,[{boxShadow:'0 0 0 0 var(--online)'},{boxShadow:'0 0 0 7px transparent'}],275,'cascade');
+    if(rect(el)){visibleLED=true;animate(el,[{boxShadow:'0 0 0 0 var(--online)'},{boxShadow:'0 0 0 7px transparent'}],275,'cascade')}
    }
-   const head=q('.fc-heading'),title=rect(head?.firstElementChild),area=rect(head);
-   if(q('#cascade-state')&&title&&area&&area.x+area.w-title.x-title.w>=64){
-    const signal=ghost({x:title.x+title.w+12,y:title.y+(title.h-18)/2,w:46,h:18},'signal');
+   const head=q('.fc-heading'),title=rect(head?.firstElementChild),area=rect(head),button=rect(anchor);
+   if(!visibleLED&&button)animate(anchor,[{boxShadow:'inset 0 0 0 1px var(--online)'},{boxShadow:'inset 0 0 0 2px var(--online)',offset:.28},{boxShadow:'inset 0 0 0 0 transparent'}],275,'cascade');
+   // The operator may have scrolled to the bottom action. Do not autoscroll
+   // just to reveal an effect: place the tiny track at the visible action.
+   let point;
+   if(q('#cascade-state')&&title&&area&&area.x+area.w-title.x-title.w>=64)
+    point={x:title.x+title.w+12,y:title.y+(title.h-18)/2,w:46,h:18};
+   else if(button&&button.w>=60&&button.y+button.h+6<innerHeight)
+    point={x:button.x+(button.w-46)/2,y:button.y+button.h-11,w:46,h:18};
+   if(point){
+    const signal=ghost(point,'signal');
     signal.className='pt-motion-signal';
     const bead=document.createElement('span');signal.append(bead);
     animate(bead,[{transform:'translateX(0)',opacity:0},{opacity:1,offset:.12},{transform:'translateX(36px)',opacity:1,offset:.86},{transform:'translateX(36px)',opacity:0}],270,'signal');
