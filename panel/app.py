@@ -59,7 +59,7 @@ class PanelRequest(Flask.request_class):
 app = Flask(__name__)
 app.request_class = PanelRequest
 # Only these shipped, non-personal assets may use immutable browser caching.
-UI_ASSETS = ('navigation.js','terminal.css','terminal.js','presentation.js','devices.js','inter-display-black.ttf','inter-medium.ttf','jetbrains-mono-medium.ttf','updates.js','updates.css','panel.css','panel.js','monitor.js','monitor.css','hysteria.css','hysteria.js','amnezia.js','backups.js','backups.css','migration.js','cascade.js','cascade.css','svalka.js','svalka.css','buferturn.js','buferturn.css','qwdtt.js','favicon.svg','favicon.ico','apple-touch-icon.png')
+UI_ASSETS = ('motion.js','navigation.js','terminal.css','terminal.js','presentation.js','devices.js','inter-display-black.ttf','inter-medium.ttf','jetbrains-mono-medium.ttf','updates.js','updates.css','panel.css','panel.js','monitor.js','monitor.css','hysteria.css','hysteria.js','amnezia.js','backups.js','backups.css','migration.js','cascade.js','cascade.css','svalka.js','svalka.css','buferturn.js','buferturn.css','qwdtt.js','favicon.svg','favicon.ico','apple-touch-icon.png')
 def ui_build_id():
     digest = hashlib.sha256()
     for name in sorted(UI_ASSETS):

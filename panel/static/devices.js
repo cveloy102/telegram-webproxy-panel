@@ -1,5 +1,5 @@
 'use strict';
-PanelView.define('devices',function({document,fetch,MutationObserver,IntersectionObserver,setTimeout,setInterval,artwork,retainArtwork,alive,hold}){
+PanelView.define('devices',function({document,fetch,MutationObserver,IntersectionObserver,setTimeout,setInterval,artwork,retainArtwork,alive,hold,motion}){
 
  const $=s=>document.querySelector(s);
  const protocol=({'/control/telegram':'tg','/control/amnezia':'awg','/control/hysteria':'hy2','/control/qwdtt':'qwdtt'})[location.pathname];
@@ -18,7 +18,7 @@ PanelView.define('devices',function({document,fetch,MutationObserver,Intersectio
   else if(e.target!==document.body)focusedAssignment=null
  },true);
  try{show.checked=localStorage.getItem('pt-devices')!=='off'}catch{}
- show.onchange=()=>{try{localStorage.setItem('pt-devices',show.checked?'on':'off')}catch{}decorate()};
+ show.onchange=()=>{motion?.switchUser(show);try{localStorage.setItem('pt-devices',show.checked?'on':'off')}catch{}decorate()};
  const key=id=>protocol+':'+id;
  const make=(tag,cls,text='')=>{
   const el=document.createElement(tag);el.className=cls;el.textContent=text;

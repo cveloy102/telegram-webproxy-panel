@@ -55,6 +55,7 @@ jobs:
           shellcheck install.sh
           python3 -m compileall -q installer.py cascade_install.py manage.py restore.py recovery_wizard.py units.py amnezia_install.py hysteria_install.py qwdtt_install.py backup_install.py svalka_install.py buferturn_install.py caddy_sites.py panel tests
           python3 -m unittest discover -s tests -v
+          node --check panel/static/motion.js
           node --check panel/static/monitor.js
           node --check panel/static/panel.js
           node --check panel/static/hysteria.js

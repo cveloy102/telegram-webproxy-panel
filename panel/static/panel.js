@@ -1,5 +1,5 @@
 'use strict';
-PanelView.define('panel',function({document,fetch,setInterval,setTimeout}){
+PanelView.define('panel',function({document,fetch,setInterval,setTimeout,motion}){
 const csrf=document.querySelector('meta[name="csrf"]').content;
 const q=s=>document.querySelector(s);
 let state=null,selected='default',busy=false,tab='keys';
@@ -7,7 +7,7 @@ const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>'
 const bytes=n=>{if(n===0)return '0 Б';if(!n)return '—';const u=['Б','КБ','МБ','ГБ','ТБ'];const i=Math.min(4,Math.floor(Math.log(n)/Math.log(1024)));return (n/1024**i).toLocaleString('ru-RU',{maximumFractionDigits:i>0?2:0})+' '+u[i]};
 const date=t=>t?new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date(t*1000)):'Ещё не подключался';
 function message(t,error=false){q('#message').textContent=t;q('#message').classList.toggle('fc-error',error);}
-let stateUnavailable=false;
+let stateUnavailable=false,stateEpoch=0;
 async function api(path,data){if(data&&stateUnavailable)throw Error('Нет свежих данных. Дождись восстановления связи.');const opts={credentials:'same-origin',cache:'no-store'};if(!data)opts.signal=globalThis.AbortSignal?.timeout?.(15000);if(data){opts.method='POST';opts.headers={'Content-Type':'application/json','X-CSRF-Token':csrf};opts.body=JSON.stringify(data)}const r=await fetch('/control/api/'+path,opts);if(r.status===401)throw Error('Войди снова.');let value;try{value=await r.json()}catch{throw Error('Сервер не ответил. Попробуй ещё раз.')}if(!r.ok)throw Error(value.error||'Действие не выполнено.');return value;}
 function status(u){if(!u.enabled)return '× Приостановлен';if(state.paused)return '× Прокси на паузе';if(!state.telemetry_ok)return '? Статус неизвестен';return u.online?'● Онлайн':'○ Офлайн';}
 function render(){
@@ -25,15 +25,16 @@ q('#events').innerHTML=events.map(e=>`<div class="fc-event"><time>${date(e.time)
 if(tab!=='rules'){for(const k of ['networks','minutes','traffic_gb'])q('#settings').elements[k].value=state.settings[k];}
 }
 async function refresh(){
- if(busy)return;
- try{const next=await api('state');stateUnavailable=false;state=next;render();}
- catch(e){stateUnavailable=true;if(state){state.telemetry_ok=false;state.users.forEach(u=>u.online=false);render();}
+ if(busy)return false;
+ const stamp=++stateEpoch;
+ try{const next=await api('state');if(stamp!==stateEpoch||busy)return false;stateUnavailable=false;state=next;render();return true;}
+ catch(e){if(stamp!==stateEpoch||busy)return false;stateUnavailable=true;if(state){state.telemetry_ok=false;state.users.forEach(u=>u.online=false);render();}
  q('#new').disabled=true;q('#global').disabled=true;q('#loading').hidden=true;
- message('Нет свежих данных: '+e.message,true);}
+ message('Нет свежих данных: '+e.message,true);return false;}
 }
-function show(body){q('#dialogbody').innerHTML=body;q('#dialog').showModal();}
+function show(body){q('#dialogbody').innerHTML=body;q('#dialog').showModal();motion?.dialog(q('#dialog'));}
 function switchTab(t){tab=t;document.querySelectorAll('[data-page]').forEach(p=>p.hidden=p.dataset.page!==t);document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===t)));if(t==='rules'&&state)for(const k of ['networks','minutes','traffic_gb'])q('#settings').elements[k].value=state.settings[k];}
-async function action(payload){if(busy||stateUnavailable)return;if(payload.op==='delete')selected=null;busy=true;q('#dialog').close();render();message(payload.op==='rename'?'Сохраняю имя…':'Применяю настройки. Клиенты переподключатся…');try{await api('action',payload);if(payload.op==='create'){const previous=new Set(state.users.map(u=>u.id));state=await api('state');selected=state.users.find(u=>!previous.has(u.id))?.id||selected;}message('Готово.')}catch(e){message(e.message,true)}finally{busy=false;await refresh();}}
+async function action(payload){if(busy||stateUnavailable)return;const ticket=motion?.begin(payload,state?.users,state?.paused);++stateEpoch;let result,accepted=false;if(payload.op==='delete')selected=null;busy=true;q('#dialog').close();render();message(payload.op==='rename'?'Сохраняю имя…':'Применяю настройки. Клиенты переподключатся…');try{result=await api('action',payload);if(payload.op==='create'){const previous=new Set(state.users.map(u=>u.id));state=await api('state');selected=state.users.find(u=>!previous.has(u.id))?.id||selected;}accepted=true;message('Готово.')}catch(e){message(e.message,true)}finally{busy=false;const fresh=await refresh();if(fresh&&accepted)motion?.finish(ticket,result,state);}}
 function confirmAction(title,text,payload){show(`<h3>${escape(title)}</h3><p>${escape(text)}</p><p class="fc-muted">Изменение перезапустит релей и backend. Остальные клиенты кратко переподключатся с прежними ключами.</p><button class="fc-button fc-primary" id="confirm">Подтвердить</button>`);q('#confirm').onclick=()=>action(payload);}
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
 if(d.tab)switchTab(d.tab);
@@ -44,7 +45,7 @@ if(d.toggle){const u=state.users.find(u=>u.id===d.toggle);confirmAction(u.enable
 if(d.rename){const u=state.users.find(x=>x.id===d.rename);if(!u)return;show(`<h3>Переименовать профиль</h3><form id="renameform" class="fc-auth-form"><label>Имя<input name="name" maxlength="40" required autocomplete="off" value="${escape(u.name)}"></label><p class="fc-muted">Ключ, статистика и подключения сохранятся. Название в уже импортированном приложении не изменится.</p><button class="fc-button fc-primary">Сохранить</button></form>`);q('#renameform').onsubmit=e=>{e.preventDefault();action({op:'rename',id:u.id,name:e.target.elements.name.value})};}
 if(d.delete){const u=state.users.find(x=>x.id===d.delete);if(!u)return;show(`<h3>Удалить профиль / ${escape(u.name)}</h3><p>Ключ перестанет работать. Профиль нельзя будет восстановить через панель. История событий останется.</p><p class="fc-muted">Изменение перезапустит Telegram-релей и backend. Остальные клиенты кратко переподключатся.</p><form id="deleteform" class="fc-auth-form"><label>Введи имя пользователя для подтверждения<input name="confirm_name" required autocomplete="off" maxlength="40"></label><button class="fc-button fc-primary" type="submit">Удалить навсегда</button></form>`);q('#deleteform').onsubmit=e=>{e.preventDefault();const value=e.target.elements.confirm_name.value;if(value!==u.name){e.target.elements.confirm_name.setCustomValidity('Введи точное имя: '+u.name);e.target.elements.confirm_name.reportValidity();return;}action({op:'delete',id:u.id,confirm_name:value})};q('#deleteform').elements.confirm_name.oninput=e=>e.target.setCustomValidity('');}
 if(d.rotate)confirmAction('Заменить ключ?','Старый секрет перестанет работать. Новый нужно будет передать пользователю.',{op:'rotate',id:d.rotate});
-if(d.share){try{const k=await api('key',{id:d.share});show(`<h3>Подключение WEB</h3><img class="fc-qr" src="data:image/png;base64,${k.qr}" alt="QR для подключения прокси"><div class="fc-key">Сервер: ${escape(k.host)}<br>Секрет: ${escape(k.secret)}</div><a class="fc-button fc-primary fc-auth-link" href="${escape(k.uri)}">Открыть в Telegram</a><button class="fc-button" id="copy">Скопировать ссылку</button><p class="fc-muted">Ссылка и QR дают доступ к этому ключу.</p>`);q('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(k.uri);q('#copy').textContent='Скопировано'}catch{q('#copy').textContent='Не удалось скопировать';}};}catch(e){message(e.message,true)}}
+if(d.share){try{const k=await api('key',{id:d.share});show(`<h3>Подключение WEB</h3><img class="fc-qr" src="data:image/png;base64,${k.qr}" alt="QR для подключения прокси"><div class="fc-key">Сервер: ${escape(k.host)}<br>Секрет: ${escape(k.secret)}</div><a class="fc-button fc-primary fc-auth-link" href="${escape(k.uri)}">Открыть в Telegram</a><button class="fc-button" id="copy">Скопировать ссылку</button><p class="fc-muted">Ссылка и QR дают доступ к этому ключу.</p>`);motion?.qr(q('#dialog .fc-qr'));let copyAttempt=0;q('#copy').onclick=async(e)=>{const copy=e?.currentTarget||q('#copy'),attempt=++copyAttempt;copy.classList?.remove('pt-copy-ok');copy.textContent='Копирование…';try{await navigator.clipboard.writeText(k.uri);if(attempt!==copyAttempt||copy.isConnected===false||!q('#dialog').open)return;copy.textContent='Скопировано';motion?.copy(copy)}catch{if(attempt===copyAttempt&&copy.isConnected!==false&&q('#dialog').open)copy.textContent='Не удалось скопировать';}};}catch(e){message(e.message,true)}}
 });
 q('#global').onclick=()=>confirmAction(state.paused?'Включить весь прокси?':'Приостановить весь прокси?',state.paused?'Активные ключи снова смогут подключаться.':'Все подключения отключатся. Сайт и панель останутся доступными.',{op:'global',paused:!state.paused});
 q('#new').onclick=()=>{show('<h3>Новый ключ</h3><form id="createform" class="fc-auth-form"><label>Для кого<input name="name" maxlength="40" required autocomplete="off"></label><label>Группа<select name="group"><option>Семья</option><option>Друзья</option><option>Личное</option></select></label><p class="fc-muted">Создание перезапустит релей и backend. Клиенты кратко переподключатся.</p><button class="fc-button fc-primary">Создать ключ</button></form>');q('#createform').onsubmit=e=>{e.preventDefault();const f=e.target;action({op:'create',name:f.elements.name.value.trim(),group:f.elements.group.value})};};

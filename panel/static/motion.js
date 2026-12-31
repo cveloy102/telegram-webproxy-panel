@@ -1,0 +1,165 @@
+// Decorative, route-owned motion. Never snapshot live/secret DOM or wait on animation.
+(() => {
+ 'use strict';
+ const ease='cubic-bezier(.2,.8,.2,1)', spring='cubic-bezier(.2,.85,.35,1.08)';
+ window.PanelMotion={create(ctx){
+  const root=ctx.root, media=ctx.matchMedia('(prefers-reduced-motion: reduce)');
+  const q=s=>root.querySelector(s), rows=()=>Array.from(root.querySelectorAll('#users button[data-user]'));
+  const animations=new Set(), ghosts=new Set();let serial=0, frame=0, cascadeDue=0, closed=false;
+  const enabled=()=>!closed&&ctx.alive()&&!media.matches&&!document.hidden;
+  function cancel(){
+   serial++;cascadeDue=0;
+   if(frame){cancelAnimationFrame(frame);frame=0}
+   for(const a of animations)a.cancel();animations.clear();
+   for(const g of ghosts)g.remove();ghosts.clear();
+  }
+  ctx.onDispose(()=>{closed=true;cancel()});
+  media.addEventListener('change',cancel);
+  ctx.onWindow('resize',cancel);
+  // A filter change or scrolling invalidates recorded viewport geometry.
+  ctx.onWindow('scroll',cancel,{passive:true,capture:true});
+  ctx.document.addEventListener('visibilitychange',()=>{if(document.hidden)cancel()});
+  const filter=e=>{if(e.target.closest?.('.pt-filter'))cancel()};
+  root.addEventListener('input',filter);root.addEventListener('change',filter);
+  const rect=el=>{
+   if(!el?.isConnected||!el.getClientRects().length||el.closest('[hidden]'))return null;
+   const r=el.getBoundingClientRect();
+   if(r.width<2||r.height<2||r.top<0||r.left<0||r.bottom>innerHeight||r.right>innerWidth)return null;
+   return {x:r.x,y:r.y,w:r.width,h:r.height};
+  };
+  function animate(el,frames,duration,type,easing=ease,remove=false,delay=0){
+   if(!enabled()||!el?.isConnected||typeof el.animate!=='function'){if(remove)el?.remove();return}
+   // Named, scoped animations make the real browser QA assertions meaningful.
+   let a;try{a=el.animate(frames,{duration,easing,delay,id:'pt-'+type})}catch{if(remove)el.remove();return}
+   animations.add(a);
+   a.finished.catch(()=>{}).finally(()=>{animations.delete(a);if(remove){ghosts.delete(el);el.remove()}});
+  }
+  function ghost(r,type){
+   const el=document.createElement('div');el.className='pt-motion-ghost pt-motion-'+type;
+   el.setAttribute('aria-hidden','true');el.inert=true;
+   Object.assign(el.style,{left:r.x+'px',top:r.y+'px',width:r.w+'px',height:r.h+'px'});
+   root.append(el);ghosts.add(el);return el;
+  }
+  const flare=(el,delay=0)=>animate(el,[{boxShadow:'inset 0 0 0 1px var(--accent)'},{boxShadow:'inset 0 0 0 2px var(--accent)',offset:.25},{boxShadow:'inset 0 0 0 0px transparent'}],165,'land',ease,false,delay);
+  function begin(p,old,paused){
+   cancel();
+   if(!enabled()||!['create','delete','toggle','activate','deactivate','global'].includes(p.op))return null;
+   const list=rows(),positions=new Map(list.map(el=>[el.dataset.user,rect(el)]).filter(([,r])=>r));
+   const dialog=q('#dialog[open]'), source=rect(dialog?.querySelector('form button[type=submit],form button.fc-primary,.fc-primary'))||rect(dialog);
+   return {seq:serial,at:performance.now(),op:p.op,id:p.id,name:typeof p.name==='string'?p.name.trim():null,group:p.group,
+    enabled:p.enabled,paused:p.paused,oldPaused:paused,ids:new Set((old||[]).map(x=>x.id)),
+    old:(old||[]).find(x=>x.id===p.id)?.enabled,oldDeactivated:(old||[]).find(x=>x.id===p.id)?.is_deactivated,positions,source};
+  }
+  function finish(ticket,result,state){
+   if(!ticket||ticket.seq!==serial||!enabled()||!state||!result||result.ok===false||result.notice)return;
+   const next=state.users||state.profiles;
+   if(!Array.isArray(next))return;
+   const {op,id,positions}=ticket;
+   let target=null;
+   if(op==='create'){
+    const exact=result.created_id||result.profile?.id;
+    const matches=next.filter(x=>!ticket.ids.has(x.id)&&(exact?x.id===exact:
+     (x.name??x.label)===ticket.name&&(ticket.group===undefined||(x.group??x.grp)===ticket.group)));
+    if(matches.length!==1)return;
+    target=matches[0].id;
+   }else if(op==='delete'){
+    if(!ticket.ids.has(id)||next.some(x=>x.id===id))return;
+   }else if(op==='global'){
+    if(ticket.oldPaused===ticket.paused||state.paused!==ticket.paused)return;
+   }else{
+    const x=next.find(x=>x.id===id);if(!x)return;
+    if(op==='toggle'&&(ticket.old===ticket.enabled||x.enabled!==ticket.enabled))return;
+    if(op!=='toggle'&&(ticket.oldDeactivated===(op==='deactivate')||x.is_deactivated!==(op==='deactivate')))return;
+    target=id;
+   }
+   // Filter/decoration MutationObservers run before this paint. No deferred
+   // token survives failures or polling. Do not autoscroll to hidden profiles.
+   frame=requestAnimationFrame(()=>{
+    frame=0;if(!enabled()||ticket.seq!==serial)return;
+    const list=rows();
+    if(op==='delete'){
+     const gone=positions.get(id);
+     if(!gone||performance.now()-ticket.at>2500)return;
+     const el=ghost(gone,'remove');
+     animate(el,[{opacity:.7,transform:'scale(1)'},{opacity:0,transform:'scale(.88,.65)'}],150,'remove',ease,true);
+     for(const row of list){
+      const a=positions.get(row.dataset.user),b=rect(row);
+      if(!a||!b||Math.abs(a.x-b.x)>.5||Math.abs(a.w-b.w)>.5||Math.abs(a.h-b.h)>2)continue;
+      const dy=a.y-b.y;if(Math.abs(dy)>.5)animate(row,[{transform:'translateY('+dy+'px)'},{transform:'translateY(0)'}],210,'flip');
+     }
+    }else if(op==='create'){
+     const row=list.find(el=>el.dataset.user===target),to=rect(row);
+     if(!to)return;
+     const from=ticket.source;
+     if(!from||performance.now()-ticket.at>2500){flare(row);return}
+     const el=ghost(to,'create'),sx=Math.min(.52,from.w/to.w),sy=Math.min(.62,from.h/to.h);
+     const dx=from.x+from.w/2-(to.x+to.w/2),dy=from.y+from.h/2-(to.y+to.h/2);
+     animate(el,[{transform:`translate(${dx}px,${dy}px) scale(${sx},${sy})`,opacity:.74},
+       {transform:'translate(0,-2px) scale(1.015)',opacity:.80,offset:.77},
+       {transform:'translate(0,0) scale(1)',opacity:0}],300,'create',spring,true);
+     flare(row,195);
+    }else{
+     const el=op==='global'?q('#global'):list.find(el=>el.dataset.user===target);
+     if(rect(el))animate(el,[{transform:'scale(1)'},{transform:'scale(.985)',offset:.38},{transform:'scale(1)'}],175,'toggle',spring);
+    }
+   });
+  }
+  function route(){
+   const icon=q('.fc-protocol[aria-current] .pt-symbol');
+   if(!rect(icon))return;
+   animate(icon,[{transform:'scale(.76) translateY(2px)'},{transform:'scale(1.12)',offset:.64},{transform:'scale(1)'}],210,'protocol',spring);
+   // Larger public emblem in an existing empty header gap; on a dense
+   // mobile layout the selected tab itself supplies the motion instead.
+   const header=rect(q('.fc-header')),credit=rect(q('.fc-credit')),monitor=rect(q('#rm-cluster'));
+   const heading=q('.fc-heading'),title=rect(heading?.firstElementChild),actions=rect(heading?.querySelector('.fc-actions')),headingRect=rect(heading);
+   let pos;
+   if(header&&credit&&monitor&&monitor.x-credit.x-credit.w>=56)
+     pos={x:(credit.x+credit.w+monitor.x-40)/2,y:header.y+(header.h-40)/2,w:40,h:40};
+   else if(title&&headingRect&&(actions?.x??headingRect.x+headingRect.w)-title.x-title.w>=56)
+     pos={x:title.x+title.w+12,y:headingRect.y+(headingRect.h-40)/2,w:40,h:40};
+   if(!pos||pos.y<0||pos.y+40>innerHeight)return;
+   const emblem=ghost(pos,'emblem');emblem.className='pt-motion-emblem';
+   const svg=icon.cloneNode(true),renames=new Map();
+   for(const node of svg.querySelectorAll('[id]')){renames.set(node.id,'pt-emblem-'+node.id);node.id=renames.get(node.id)}
+   for(const node of svg.querySelectorAll('*'))for(const attr of ['href','clip-path']){
+    const value=node.getAttribute(attr);if(!value)continue;
+    for(const [old,id] of renames)if(value==='#'+old||value==='url(#'+old+')')node.setAttribute(attr,value.replace('#'+old,'#'+id))
+   }
+   emblem.append(svg);
+   animate(emblem,[{opacity:0,transform:'scale(.72)'},{opacity:1,transform:'scale(1.03)',offset:.36},{opacity:1,transform:'scale(1)',offset:.66},{opacity:0,transform:'scale(.96)'}],330,'emblem',ease,true);
+  }
+  function dialog(el){
+   if(!el?.open||el.querySelector('img.fc-qr,#qr'))return;
+   animate(el,[{transform:'translateY(4px)'},{transform:'translateY(0)'}],145,'dialog');
+  }
+  function qr(el){
+   if(!enabled()||!el)return;
+   const draw=()=>{if(el.closest('dialog[open]')&&el.complete&&el.naturalWidth)animate(el,[{outline:'2px solid var(--accent)',outlineOffset:'2px'},{outline:'2px solid transparent',outlineOffset:'9px'}],210,'qr')};
+   if(el.complete)draw();else el.addEventListener('load',draw,{once:true});
+  }
+  function copy(el){
+   if(!el?.isConnected||!el.closest('dialog[open]'))return;
+   el.classList.add('pt-copy-ok');
+   animate(el,[{transform:'scale(.97)'},{transform:'scale(1.025)',offset:.58},{transform:'scale(1)'}],185,'copy',spring);
+  }
+  function switchUser(el){if(enabled())el?.classList.add('pt-user-switched')}
+  function armCascade(state){if(enabled()&&state?.enabled&&state.last_check?.ok&&!state.error)cascadeDue=performance.now()+8000}
+  function observeCascade(indicator){
+   if(!cascadeDue)return;if(performance.now()>cascadeDue){cascadeDue=0;return}
+   if(indicator.state!=='healthy')return;
+   cascadeDue=0;
+   for(const el of root.querySelectorAll('[data-cascade-state=healthy] .pt-cascade-led')){
+    if(rect(el))animate(el,[{boxShadow:'0 0 0 0 var(--online)'},{boxShadow:'0 0 0 7px transparent'}],275,'cascade');
+   }
+   const head=q('.fc-heading'),title=rect(head?.firstElementChild),area=rect(head);
+   if(q('#cascade-state')&&title&&area&&area.x+area.w-title.x-title.w>=64){
+    const signal=ghost({x:title.x+title.w+12,y:title.y+(title.h-18)/2,w:46,h:18},'signal');
+    signal.className='pt-motion-signal';
+    const bead=document.createElement('span');signal.append(bead);
+    animate(bead,[{transform:'translateX(0)',opacity:0},{opacity:1,offset:.12},{transform:'translateX(36px)',opacity:1,offset:.86},{transform:'translateX(36px)',opacity:0}],270,'signal');
+    animate(signal,[{opacity:0},{opacity:1,offset:.18},{opacity:1,offset:.78},{opacity:0}],300,'signal-track',ease,true);
+   }
+  }
+  return {cancel,begin,finish,route,dialog,qr,copy,switchUser,armCascade,observeCascade};
+ }};
+})();

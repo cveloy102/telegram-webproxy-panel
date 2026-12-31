@@ -167,6 +167,7 @@
   listen(root,'input',()=>ctx.edits++);
   listen(root,'change',()=>ctx.edits++);
   listen(root,'click',e=>{if(e.target.closest?.('.fc-main button,.fc-main select,.fc-main input,.fc-main textarea'))ctx.edits++});
+  ctx.motion=window.PanelMotion?.create(ctx);
   return ctx;
  }
  const currentRoot=()=>document.querySelector('#fsociety-preview>.fc');
@@ -260,6 +261,7 @@
    if(pop)restoreHistory(targetIndex);
    return;
   }
+  scope.motion?.cancel();
   for(const dialog of currentRoot()?.querySelectorAll('dialog[open]:not(#pt-menu)')||[])dialog.close();
   const ctrl=new AbortController();inflight=ctrl;
   const root=currentRoot(), key=routes.get(url.pathname);
@@ -312,6 +314,7 @@
    const focus=incoming.querySelector('.fc-protocol[aria-current]')||incoming.querySelector('.fc-main h2');
    if(focus){if(focus.tagName==='H2')focus.tabIndex=-1;focus.focus({preventScroll:true})}
    window.scrollTo(0,0);
+   scope.motion?.route();
   }catch(e){if(id===seq&&!ctrl.signal.aborted){
    ctrl.abort();
    if(e?.message==='Сессия истекла')return; // terminal.js already selected the safe login URL.

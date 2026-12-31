@@ -1,5 +1,5 @@
 'use strict';
-PanelView.define('monitor',function({document,fetch,setInterval,MutationObserver,matchMedia,alive}){
+PanelView.define('monitor',function({document,fetch,setInterval,MutationObserver,matchMedia,alive,motion}){
 const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
 const protocol=({'/control/telegram':'tg','/control/amnezia':'awg','/control/hysteria':'hy2','/control/qwdtt':'qwdtt'})[location.pathname]||'';
 const modal=$('#rm-modal'), dials=all('.rm-dial');
@@ -84,6 +84,7 @@ function display(){
    jump.setAttribute('aria-label','Каскад: '+indicator.text);
   }
  });
+ motion?.observeCascade(indicator);
  const title=exit?'ВЫХОД · '+cascade?.name:'ВХОД · RU';
  const summary=$('.rm-tunnel'),known=Number.isFinite(rtt)&&rtt>=0;
  summary.textContent=enabled?(down?'Обрыв':known?number(rtt,0)+' мс':'Нет замера'):unknown?'Нет данных':'Один сервер';
