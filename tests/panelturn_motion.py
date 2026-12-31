@@ -54,6 +54,12 @@ def exercise(pg,base,st):
     nav.click()
     expect(pg).to_have_url(base+'telegram')
     wait('pt-protocol',1)
+    wait('pt-cursor',1)
+    wait('pt-metric',3)
+    pg.click('[data-tab=events]')
+    wait('pt-section',1)
+    pg.click('[data-tab=keys]')
+    wait('pt-section',2)
     assert pg.evaluate("window.__sameHeader===document.querySelector('.fc-header')")
     for path in ('telegram','hysteria','amnezia','qwdtt'):
         if path!='telegram':
@@ -68,6 +74,23 @@ def exercise(pg,base,st):
         assert all(x['hidden']=='true' and x['inert'] and not x['text'] for x in data)
         wait('pt-land',n+1)
         assert pg.evaluate("window.__motion.filter(x=>x.id==='pt-land').at(-1).row")==uid
+        if path=='amnezia':
+            # The travelling marker follows a deliberate selection between
+            # composite rows. A repeat click must leave the detail still.
+            n=count('pt-selection')
+            pg.locator('#users button[aria-pressed=false]').first.click()
+            wait('pt-selection',n+1)
+            row.click()
+            wait('pt-selection',n+2)
+            expect(row).to_have_attribute('aria-pressed','true')
+            detail=count('pt-detail')
+            row.click()
+            pg.evaluate('()=>new Promise(requestAnimationFrame)')
+            assert count('pt-detail')==detail and count('pt-selection')==n+2
+            pg.click('.pt-sections button:last-child')
+            wait('pt-section',3)
+            pg.click('.pt-sections button:first-child')
+            wait('pt-section',4)
         # Backend state flags can be SQLite integer 0/1 or JSON booleans.
         # Both disabled and enabled confirmations must pulse, never on a poll.
         row.click()
@@ -152,9 +175,34 @@ def exercise(pg,base,st):
     print('PASS: confirmed user-requested cascade pulse once, failed probe and polling silent',flush=True)
     pg.locator('a.fc-protocol[href="/control/amnezia"]').click()
     expect(pg).to_have_url(base+'amnezia')
+    # Inspect the actual animation mid-flight with narrow tabs and hidden icons.
+    pg.set_viewport_size(dict(width=320,height=820))
+    pg.evaluate('''()=>{
+      document.documentElement.dataset.icons='none';
+      document.documentElement.dataset.theme='light';
+      const animate=Element.prototype.animate;
+      Element.prototype.animate=function(frames,opts){
+        const a=animate.call(this,frames,opts);
+        if(opts?.id?.startsWith('pt-')){a.pause();a.currentTime=165}
+        return a
+      }
+    }''')
+    pg.locator('a.fc-protocol[href="/control/telegram"]').click()
+    expect(pg).to_have_url(base+'telegram')
+    pg.wait_for_selector('.pt-motion-track')
+    assert pg.evaluate('''()=>{
+      const cursor=document.querySelector('.fc-heading h2 .pt-motion-cursor');
+      const h=cursor.parentElement.getBoundingClientRect(),c=cursor.getBoundingClientRect();
+      return c.y>=h.y && c.bottom<=h.bottom && document.documentElement.scrollWidth<=innerWidth &&
+       !document.querySelector('.pt-motion-emblem') && getComputedStyle(cursor).pointerEvents==='none'
+    }''')
+    pg.locator('a.fc-protocol[href="/control/amnezia"]').click()
+    expect(pg).to_have_url(base+'amnezia')
+    expect(pg.locator('.pt-motion-track')).to_have_count(1)
     # Reduced motion disables movement without suppressing actual actions.
     pg.emulate_media(reduced_motion='reduce')
-    pg.wait_for_timeout(40)
+    expect(pg.locator('.pt-motion-ghost,.pt-motion-cursor')).to_have_count(0)
+    pg.set_viewport_size(dict(width=1440,height=1152))
     start=pg.evaluate('window.__motion.length')
     create('amnezia','Motion reduced')
     pg.wait_for_timeout(420)

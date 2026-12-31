@@ -309,12 +309,13 @@
    root.replaceWith(incoming);
    if(!pop)history.pushState({[historyKey]:++navIndex},'',url);
    else if(Number.isInteger(targetIndex))navIndex=targetIndex;else setIndex(navIndex);
+   const previous=active;
    document.title=next.title;active=url.pathname;
    mount(pending.reads,()=>ctrl.abort(),pending.artwork);
    const focus=incoming.querySelector('.fc-protocol[aria-current]')||incoming.querySelector('.fc-main h2');
    if(focus){if(focus.tagName==='H2')focus.tabIndex=-1;focus.focus({preventScroll:true})}
    window.scrollTo(0,0);
-   scope.motion?.route();
+   scope.motion?.route(previous);
   }catch(e){if(id===seq&&!ctrl.signal.aborted){
    ctrl.abort();
    if(e?.message==='Сессия истекла')return; // terminal.js already selected the safe login URL.
@@ -328,7 +329,7 @@
  }
  document.addEventListener('DOMContentLoaded',()=>{
   mount();
-  if(routes.has(active)&&currentRoot()?.querySelector('.fc-protocol'))setIndex(navIndex);
+  if(routes.has(active)&&currentRoot()?.querySelector('.fc-protocol')){setIndex(navIndex);scope.motion?.route()}
   document.addEventListener('click',e=>{
    const a=e.target.closest?.('#fsociety-preview>.fc a[href]');
    if(!a||e.defaultPrevented||e.button!==0||e.ctrlKey||e.shiftKey||e.metaKey||e.altKey||a.target||a.hasAttribute('download'))return;

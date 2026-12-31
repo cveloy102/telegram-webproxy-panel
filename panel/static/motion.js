@@ -1,7 +1,7 @@
 // Decorative, route-owned motion. Never snapshot live/secret DOM or wait on animation.
 (() => {
  'use strict';
- const ease='cubic-bezier(.2,.8,.2,1)', spring='cubic-bezier(.2,.85,.35,1.08)';
+ const ease='cubic-bezier(.18,.8,.22,1)', glide='cubic-bezier(.28,.05,.22,1)', spring='cubic-bezier(.18,.88,.32,1.12)';
  window.PanelMotion={create(ctx){
   const root=ctx.root, media=ctx.matchMedia('(prefers-reduced-motion: reduce)');
   // Some controllers serialize SQLite booleans as 0/1. Reject unknown
@@ -36,11 +36,12 @@
   const card=row=>row?.closest('.pt-awg-row')||row;
   const cardRect=row=>rect(card(row),true);
   function animate(el,frames,duration,type,easing=ease,remove=false,delay=0){
-   if(!enabled()||!el?.isConnected||typeof el.animate!=='function'){if(remove)el?.remove();return}
+   const clean=()=>{if(remove){ghosts.delete(el);el.remove()}};
+   if(!enabled()||!el?.isConnected||typeof el.animate!=='function'){clean();return}
    // Named, scoped animations make the real browser QA assertions meaningful.
-   let a;try{a=el.animate(frames,{duration,easing,delay,id:'pt-'+type})}catch{if(remove)el.remove();return}
+   let a;try{a=el.animate(frames,{duration,easing,delay,fill:'backwards',id:'pt-'+type})}catch{clean();return}
    animations.add(a);
-   a.finished.catch(()=>{}).finally(()=>{animations.delete(a);if(remove){ghosts.delete(el);el.remove()}});
+   a.finished.catch(()=>{}).finally(()=>{animations.delete(a);clean()});
   }
   function ghost(r,type){
    const el=document.createElement('div');el.className='pt-motion-ghost pt-motion-'+type;
@@ -48,15 +49,48 @@
    Object.assign(el.style,{left:r.x+'px',top:r.y+'px',width:r.w+'px',height:r.h+'px'});
    root.append(el);ghosts.add(el);return el;
   }
-  const flare=(el,delay=0)=>animate(el,[{boxShadow:'inset 0 0 0 1px var(--accent)'},{boxShadow:'inset 0 0 0 2px var(--accent)',offset:.25},{boxShadow:'inset 0 0 0 0px transparent'}],165,'land',ease,false,delay);
+  // Travel along the bottom of the tabs or the left edge of the list.
+  // Keeping the stroke in the gutter leaves every label readable in transit.
+  function track(from,el,type){
+   const to=rect(el,true);
+   if(!from||!to)return;
+   const across=type==='protocol';
+   const marker=r=>across?{x:r.x+r.w/2,y:r.y+r.h-2}:{x:r.x-1,y:r.y+r.h/2};
+   const a=marker(from),b=marker(to),dx=a.x-b.x,dy=a.y-b.y;
+   if(Math.hypot(dx,dy)<1)return;
+   const size=Math.min(48,(across?to.w:to.h)*.45);
+   const edge=across?{x:b.x-size/2,y:b.y,w:size,h:3}:{x:b.x,y:b.y-size/2,w:3,h:size};
+   const move=(t,k)=>`translate(${dx*t}px,${dy*t}px) scale${across?'X':'Y'}(${k})`;
+   const ms=across?410:335;
+   animate(el,[{borderColor:'var(--divider)'},{borderColor:'var(--divider)',offset:.52},
+    {borderColor:'var(--accent)'}],ms,'border',glide);
+   animate(ghost(edge,'track'),[
+    {transform:move(1,.6)},{transform:move(.55,1.8),offset:.42},
+    {transform:move(0,1),offset:.8},{transform:move(0,0)}],ms,type,glide,true);
+  }
+  function enter(el,type,x=0,y=12,delay=0){
+   if(!el)return;
+   animate(el,[{opacity:.35,transform:`translate(${x}px,${y}px)`},
+    {opacity:1,transform:'translate(0,0)'}],320,type,ease,false,delay);
+  }
+  function reflow(list,positions){
+   for(const row of list){
+    const a=positions.get(row.dataset.user),b=a&&cardRect(row);
+    if(!a||!b||Math.abs(a.x-b.x)>.5||Math.abs(a.w-b.w)>.5||Math.abs(a.h-b.h)>2)continue;
+    const dy=a.y-b.y;
+    if(Math.abs(dy)>.5)animate(card(row),[{transform:'translateY('+dy+'px)'},{transform:'translateY(0)'}],310,'flip',glide);
+   }
+  }
   function begin(p,old,paused){
    cancel();
    if(!enabled()||!['create','delete','toggle','activate','deactivate','global'].includes(p.op))return null;
-   const list=rows(),positions=new Map(list.map(el=>[el.dataset.user,cardRect(el)]).filter(([,r])=>r));
-   const dialog=q('#dialog[open]'), source=rect(dialog?.querySelector('form button[type=submit],form button.fc-primary,.fc-primary'))||rect(dialog);
+   const positions=new Map();
+   if(p.op==='create'||p.op==='delete')for(const el of rows()){
+    const r=cardRect(el);if(r)positions.set(el.dataset.user,r);
+   }
    return {seq:serial,at:performance.now(),op:p.op,id:p.id,name:typeof p.name==='string'?p.name.trim():null,group:p.group,
     enabled:flag(p.enabled),paused:flag(p.paused),oldPaused:flag(paused),ids:new Set((old||[]).map(x=>x.id)),
-    old:flag((old||[]).find(x=>x.id===p.id)?.enabled),oldDeactivated:flag((old||[]).find(x=>x.id===p.id)?.is_deactivated),positions,source};
+    old:flag((old||[]).find(x=>x.id===p.id)?.enabled),oldDeactivated:flag((old||[]).find(x=>x.id===p.id)?.is_deactivated),positions};
   }
   function finish(ticket,result,state){
    if(!ticket||ticket.seq!==serial||!enabled()||!state||!result||result.ok===false||result.notice)return;
@@ -88,60 +122,92 @@
     if(op==='delete'){
      const gone=positions.get(id);
      if(!gone||performance.now()-ticket.at>2500)return;
-     const el=ghost(gone,'remove');
-     animate(el,[{opacity:.7,transform:'scale(1)'},{opacity:0,transform:'scale(.88,.65)'}],150,'remove',ease,true);
-     for(const row of list){
-      const a=positions.get(row.dataset.user),b=cardRect(row);
-      if(!a||!b||Math.abs(a.x-b.x)>.5||Math.abs(a.w-b.w)>.5||Math.abs(a.h-b.h)>2)continue;
-      const dy=a.y-b.y;if(Math.abs(dy)>.5)animate(card(row),[{transform:'translateY('+dy+'px)'},{transform:'translateY(0)'}],210,'flip');
-     }
+     animate(ghost(gone,'remove'),[{opacity:1,transform:'scale(1)'},
+      {opacity:0,transform:'scale(.96,.04)'}],245,'remove',glide,true);
+     reflow(list,positions);
     }else if(op==='create'){
-     const row=list.find(el=>el.dataset.user===target),to=cardRect(row);
-     if(!to)return;
-     const from=ticket.source;
-     if(!from||performance.now()-ticket.at>2500){flare(card(row));return}
-     const el=ghost(to,'create'),sx=Math.min(.52,from.w/to.w),sy=Math.min(.62,from.h/to.h);
-     const dx=from.x+from.w/2-(to.x+to.w/2),dy=from.y+from.h/2-(to.y+to.h/2);
-     animate(el,[{transform:`translate(${dx}px,${dy}px) scale(${sx},${sy})`,opacity:.74},
-       {transform:'translate(0,-2px) scale(1.015)',opacity:.80,offset:.77},
-       {transform:'translate(0,0) scale(1)',opacity:0}],300,'create',spring,true);
-     flare(card(row),195);
+     const row=list.find(el=>el.dataset.user===target),el=card(row);
+     if(!cardRect(row))return;
+     if(performance.now()-ticket.at<=2500)reflow(list,positions);
+     // Reveal only the confirmed live row, never a copy of a profile.
+     animate(el,[{opacity:.3,transform:'translateY(-12px) scale(.97)',clipPath:'inset(0 0 78% round 15px)'},
+      {opacity:1,transform:'translateY(0) scale(1)',clipPath:'inset(0 0 0 round 15px)'}],355,'create');
+     animate(el,[{backgroundColor:'var(--tint-accent)',boxShadow:'inset 4px 0 var(--accent)'},
+      {boxShadow:'inset 0 0 transparent'}],520,'land',ease,false,110);
     }else{
      const row=list.find(el=>el.dataset.user===target);
      let el=op==='global'?q('#global'):card(row);
      if(op!=='global'&&!rect(el,true)&&q('#detail [data-rm-detail]')?.dataset.rmDetail===target)
        el=q('#detail :is([data-toggle],[data-op=toggle],[data-op=activate],[data-op=deactivate])');
-     if(rect(el,true))animate(el,[{transform:'scale(1)'},{transform:'scale(.985)',offset:.38},{transform:'scale(1)'}],175,'toggle',spring);
+     if(!rect(el,true))return;
+     const on=op==='global'?!ticket.paused:op==='toggle'?ticket.enabled:op==='activate';
+     const color=on?'var(--online)':'var(--accent)';
+     animate(el,[{boxShadow:`inset 4px 0 ${color}`},{boxShadow:'inset 0 0 transparent'}],580,'toggle');
+     enter(el.querySelector('.fc-status'),'status',0,7);
     }
    });
   }
-  function route(){
-   const icon=q('.fc-protocol[aria-current] .pt-symbol');
-   if(!rect(icon))return;
-   animate(icon,[{transform:'scale(.76) translateY(2px)'},{transform:'scale(1.12)',offset:.64},{transform:'scale(1)'}],210,'protocol',spring);
-   // Larger public emblem in an existing empty header gap; on a dense
-   // mobile layout the selected tab itself supplies the motion instead.
-   const header=rect(q('.fc-header')),credit=rect(q('.fc-credit')),monitor=rect(q('#rm-cluster'));
-   const heading=q('.fc-heading'),title=rect(heading?.firstElementChild),actions=rect(heading?.querySelector('.fc-actions')),headingRect=rect(heading);
-   let pos;
-   if(header&&credit&&monitor&&monitor.x-credit.x-credit.w>=56)
-     pos={x:(credit.x+credit.w+monitor.x-40)/2,y:header.y+(header.h-40)/2,w:40,h:40};
-   else if(title&&headingRect&&(actions?.x??headingRect.x+headingRect.w)-title.x-title.w>=56)
-     pos={x:title.x+title.w+12,y:headingRect.y+(headingRect.h-40)/2,w:40,h:40};
-   if(!pos||pos.y<0||pos.y+40>innerHeight)return;
-   const emblem=ghost(pos,'emblem');emblem.className='pt-motion-emblem';
-   const svg=icon.cloneNode(true),renames=new Map();
-   for(const node of svg.querySelectorAll('[id]')){renames.set(node.id,'pt-emblem-'+node.id);node.id=renames.get(node.id)}
-   for(const node of svg.querySelectorAll('*'))for(const attr of ['href','clip-path']){
-    const value=node.getAttribute(attr);if(!value)continue;
-    for(const [old,id] of renames)if(value==='#'+old||value==='url(#'+old+')')node.setAttribute(attr,value.replace('#'+old,'#'+id))
-   }
-   emblem.append(svg);
-   animate(emblem,[{opacity:0,transform:'scale(.72)'},{opacity:1,transform:'scale(1.03)',offset:.36},{opacity:1,transform:'scale(1)',offset:.66},{opacity:0,transform:'scale(.96)'}],330,'emblem',ease,true);
+  function route(previous){
+   if(!enabled())return;
+   const current=q('.fc-protocol[aria-current]');
+   // Measure both tabs in the incoming layout, including on Back/Forward.
+   const prior=previous&&Array.from(root.querySelectorAll('.fc-protocol')).find(a=>a.pathname===previous);
+   const from=rect(prior),to=rect(current);
+   const direction=from&&to?Math.sign(to.x-from.x):0;
+   if(from&&to)track(from,current,'protocol');
+   else if(to)enter(current.querySelector('.pt-symbol')||current.querySelector('strong'),'protocol',0,6);
+   const heading=q('.fc-heading h2');
+   if(!heading)return;
+   // Sweep the terminal cursor once across the title. No rewriting text,
+   // synthetic typing, or layout changes for assistive technology.
+   const box=rect(heading);
+   if(box&&box.h<parseFloat(getComputedStyle(heading).lineHeight)*1.5){
+    // Share a percentage coordinate system even if fonts or live data
+    // change the title's width or position during the first paint.
+    const cursor=document.createElement('span');
+    cursor.className='pt-motion-cursor';cursor.setAttribute('aria-hidden','true');
+    heading.append(cursor);ghosts.add(cursor);
+    animate(cursor,[{backgroundPosition:'0% 0',opacity:1},
+     {backgroundPosition:'100% 0',opacity:1,offset:.87},
+     {backgroundPosition:'100% 0',opacity:0}],380,'cursor',glide,true);
+    animate(heading,[{clipPath:'inset(-4px 100% -4px -4px)'},
+     {clipPath:'inset(-4px 0% -4px -4px)',offset:.87},
+     {clipPath:'inset(-4px)'}],380,'title',glide);
+   }else enter(heading,'title',0,8);
+   const stats=Array.from(q('.fc-stats')?.querySelectorAll('.fc-stat')||[]);
+   if(direction<0)stats.reverse();
+   stats.forEach((stat,i)=>enter(stat.querySelector('.fc-number'),'metric',0,7,40+i*45));
+   enter(q('.fc-grid'),'profiles',direction*9,8,65);
   }
+  // Delegated capture survives the controllers rebuilding #users. Verify the
+  // rendered selection after the click, so polling never triggers a transition.
+  root.addEventListener('click',e=>{
+   if(!enabled())return;
+   const row=e.target.closest?.('#users button[data-user]'),tab=e.target.closest?.('.fc-nav button');
+   if(!row&&!tab)return;
+   const selected=q('#users button[aria-pressed=true]');
+   if((row&&row===selected)||tab?.matches('[aria-pressed=true],[aria-selected=true]'))return;
+   cancel();
+   const from=row&&cardRect(selected);
+   frame=requestAnimationFrame(()=>{
+    frame=0;if(!enabled())return;
+    if(tab){
+     if(!tab.matches('[aria-pressed=true],[aria-selected=true]'))return;
+     const panel=tab.dataset.tab?q('[data-page]:not([hidden]) .fc-nav + *'):
+      [q('.fc-grid'),q('#events')?.closest('section'),q('.pt-routing-slot')].find(el=>el&&!el.hidden);
+     enter(panel?.id==='alerts'?q('.fc-grid'):panel,'section',0,10);
+     return;
+    }
+    const current=q('#users button[aria-pressed=true]');
+    if(current?.dataset.user!==row.dataset.user||q('.pt-detail-view[open]'))return;
+    track(from,card(current),'selection');
+    enter(q('#detail'),'detail',-16,0,45);
+   });
+  },true);
   function dialog(el){
    if(!el?.open||el.querySelector('img.fc-qr,#qr'))return;
-   animate(el,[{transform:'translateY(4px)'},{transform:'translateY(0)'}],145,'dialog');
+   animate(el,[{opacity:.45,transform:'translateY(16px)'},
+    {opacity:1,transform:'translateY(0)'}],270,'dialog',spring);
   }
   function qr(el){
    if(!enabled()||!el)return;
