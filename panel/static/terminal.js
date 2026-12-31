@@ -64,15 +64,23 @@
    if(text.startsWith('Ⅱ')||text.startsWith('× Приостановлен')||text.startsWith('× Прокси на паузе'))return 'paused';
    return 'unknown'
   }
-  function apply(){
-   const term=search.value.trim().toLocaleLowerCase('ru'), now=Date.now()/1000;
+  function apply(event){
    const rows=Array.from(users.querySelectorAll('button[data-user]'));
-   const matches=rows.filter(el=>{
-    const identity=[el.querySelector('.fc-user-name')?.textContent,el.querySelector('.pt-model')?.textContent,
-      el.querySelector('.fc-user-sub')?.firstElementChild?.textContent].join(' ').toLocaleLowerCase('ru');
+   const created=event?.type==='pt-created'?rows.find(el=>el.dataset.user===event.detail):null;
+   const identity=el=>[el.querySelector('.fc-user-name')?.textContent,el.querySelector('.pt-model')?.textContent,
+    el.querySelector('.fc-user-sub')?.firstElementChild?.textContent].join(' ').toLocaleLowerCase('ru');
+   const accepts=(el,now)=>{
     const expires=Number(el.dataset.ptExpires)||0;
-    const pass=filter.value==='all'||(filter.value==='soon'?expires>now&&expires<=now+7*86400:status(el)===filter.value);
-    el.hidden=!identity.includes(term)||!pass;
+    return filter.value==='all'||(filter.value==='soon'?expires>now&&expires<=now+7*86400:status(el)===filter.value);
+   };
+   // Relax only filters that would hide this confirmed creation.
+   if(created){
+    if(!identity(created).includes(search.value.trim().toLocaleLowerCase('ru')))search.value='';
+    if(!accepts(created,Date.now()/1000))filter.value='all';
+   }
+   const term=search.value.trim().toLocaleLowerCase('ru'), now=Date.now()/1000;
+   const matches=rows.filter(el=>{
+    el.hidden=!identity(el).includes(term)||!accepts(el,now);
     return !el.hidden
    });
    empty.hidden=matches.length>0||rows.length===0;
@@ -80,10 +88,13 @@
    // mobile detail dialog. Once it closes, match the first visible profile.
    const modal=document.querySelector('dialog[open]');
    const detail=$('#detail');if(detail&&!modal)detail.hidden=rows.length>0&&!matches.length;
-   if(!modal&&matches.length&&!matches.some(el=>el.getAttribute('aria-pressed')==='true')){
-    users.dispatchEvent(new CustomEvent('pt-filter-select',{detail:matches[0].dataset.user}))
+   const selected=matches.find(el=>el.getAttribute('aria-pressed')==='true');
+   const target=created||selected||matches[0];
+   if(!modal&&target&&target!==selected){
+    users.dispatchEvent(new CustomEvent('pt-filter-select',{detail:target.dataset.user}))
    }
   }
+  users.addEventListener('pt-created',apply);
   search.oninput=filter.onchange=apply;
   new MutationObserver(apply).observe(users,{childList:true});
   document.addEventListener('close',()=>setTimeout(apply,0),true);

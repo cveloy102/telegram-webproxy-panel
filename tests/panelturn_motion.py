@@ -33,7 +33,37 @@ INIT="""()=>{
   };
 }"""
 
+def monitor_geometry(pg,base,st):
+    st.sample('ok')
+    sample=dict(cpu=1,ram=[1,100],disk=[9,100],net=[1,2])
+    other=dict(cpu=100,ram=[100,100],disk=[100,100],net=[.001,10000])
+    endpoint='**/api/monitor?protocol=awg'
+    pg.route(endpoint,lambda r:r.fulfill(json=dict(entry=sample,exit=other,rtt=13,
+        cascade=dict(enabled=True,name='Длинное имя выхода'),cascade_indicator=dict(state='healthy',text='OK'))))
+    pg.goto(base+'amnezia')
+    expect(pg.locator('.rm-dial b').first).to_have_text('1%')
+    pg.evaluate('document.fonts.ready')
+    for width in (320,375,411,580,661,800,1024,1121,1280,1440):
+        pg.set_viewport_size(dict(width=width,height=820))
+        assert pg.evaluate("""()=>{
+          const positions=()=>Array.from(document.querySelectorAll(
+            '.rm-top button,.rm-dial svg,.rm-dial b,.rm-net,.rm-net .rm-up,.rm-net .rm-down,#rm-open>span:last-child'
+          ),e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]});
+          const next=document.querySelector('.rm-top button:last-child');
+          const before=positions();
+          next.click();
+          const text=document.querySelector('.rm-net').textContent;
+          const after=positions();
+          next.click();
+          return text.includes('<0,01') && JSON.stringify(before)===JSON.stringify(after)
+            && document.documentElement.scrollWidth<=innerWidth
+        }"""),width
+    pg.unroute(endpoint)
+    pg.set_viewport_size(dict(width=1440,height=1152))
+    print('PASS: stable node controls, gauges and network columns across ten widths',flush=True)
+
 def exercise(pg,base,st):
+    monitor_geometry(pg,base,st)
     pg.goto(base+'amnezia')
     pg.wait_for_selector('#users [data-user]')
     def count(id):return pg.evaluate('(id)=>window.__motion.filter(x=>x.id===id).length',id)
@@ -156,6 +186,27 @@ def exercise(pg,base,st):
     expect(pg.locator('#users [data-user]').filter(has_text='Motion fail')).to_have_count(0)
     pg.unroute('**/api/awg/action')
     pg.keyboard.press('Escape')
+    # Populate the real fixture until the newest row is beyond the viewport.
+    import awg_routes
+    for i in range(12):
+        awg_routes.helper(dict(op='create',name=f'Long list {i}',group='Семья'))
+    pg.set_viewport_size(dict(width=375,height=700))
+    pg.reload()
+    expect(pg.locator('#users button[data-user]')).to_have_count(13)
+    pg.fill('.pt-filter input','Александр')
+    pg.select_option('.pt-filter select','online')
+    row=create('amnezia','Visible creation')
+    wait('pt-create',1)
+    expect(row).to_be_focused()
+    expect(row).to_have_attribute('aria-pressed','true')
+    expect(pg.locator('.pt-filter input')).to_have_value('')
+    expect(pg.locator('.pt-filter select')).to_have_value('all')
+    assert row.evaluate("""e=>{
+        const r=e.closest('article').getBoundingClientRect();
+        return scrollY>0 && r.top>=0 && r.bottom<=innerHeight
+    }""")
+    print('PASS: confirmed creation scrolls into view, clears conflicting filters and receives focus',flush=True)
+    pg.set_viewport_size(dict(width=1440,height=1152))
     # A user-requested successful probe arms exactly one fresh green pulse.
     # An error and later automatic telemetry refreshes do not animate.
     st.sample('ok');pg.locator('.fc-navigation > .pt-cascade').click()
@@ -204,7 +255,9 @@ def exercise(pg,base,st):
     expect(pg.locator('.pt-motion-ghost,.pt-motion-cursor')).to_have_count(0)
     pg.set_viewport_size(dict(width=1440,height=1152))
     start=pg.evaluate('window.__motion.length')
-    create('amnezia','Motion reduced')
+    reduced=create('amnezia','Motion reduced')
+    expect(reduced).to_be_focused()
+    expect(reduced).to_be_in_viewport(ratio=1)
     pg.wait_for_timeout(420)
     pg.locator('a.fc-protocol[href="/control/telegram"]').click()
     expect(pg).to_have_url(base+'telegram')

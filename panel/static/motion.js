@@ -1,4 +1,4 @@
-// Decorative, route-owned motion. Never snapshot live/secret DOM or wait on animation.
+// Route-owned motion and focus. Never snapshot live/secret DOM or delay a write.
 (() => {
  'use strict';
  const ease='cubic-bezier(.18,.8,.22,1)', glide='cubic-bezier(.28,.05,.22,1)', spring='cubic-bezier(.18,.88,.32,1.12)';
@@ -9,8 +9,11 @@
   const flag=v=>v===true||v===1?true:v===false||v===0?false:null;
   const q=s=>root.querySelector(s), rows=()=>Array.from(root.querySelectorAll('#users button[data-user]'));
   const animations=new Set(), ghosts=new Set();let serial=0, frame=0, cascadeDue=0, cascadeAnchor=null, closed=false;
-  const enabled=()=>!closed&&ctx.alive()&&!media.matches&&!document.hidden;
+  const active=()=>!closed&&ctx.alive()&&!document.hidden;
+  const enabled=()=>active()&&!media.matches;
+  let followY=null;
   function cancel(keepCascade=false){
+   followY=null;
    serial++;if(keepCascade!==true){cascadeDue=0;cascadeAnchor=null}
    if(frame){cancelAnimationFrame(frame);frame=0}
    for(const a of animations)a.cancel();animations.clear();
@@ -20,7 +23,13 @@
   media.addEventListener('change',cancel);
   ctx.onWindow('resize',cancel);
   // A filter change or scrolling invalidates recorded viewport geometry.
-  ctx.onWindow('scroll',()=>cancel(true),{passive:true,capture:true});
+  ctx.onWindow('scroll',e=>{
+   if(e.target===document&&scrollY===followY)return;
+   cancel(true);
+  },{passive:true,capture:true});
+  for(const event of ['pointerdown','wheel','keydown','touchstart']){
+   ctx.onWindow(event,()=>{if(followY!==null)cancel(true)},{passive:true,capture:true});
+  }
   ctx.document.addEventListener('visibilitychange',()=>{if(document.hidden)cancel()});
   const filter=e=>{if(e.target.closest?.('.pt-filter'))cancel()};
   root.addEventListener('input',filter);root.addEventListener('change',filter);
@@ -83,17 +92,50 @@
   }
   function begin(p,old,paused){
    cancel();
-   if(!enabled()||!['create','delete','toggle','activate','deactivate','global'].includes(p.op))return null;
+   if(!active()||(media.matches&&p.op!=='create')||!['create','delete','toggle','activate','deactivate','global'].includes(p.op))return null;
    const positions=new Map();
-   if(p.op==='create'||p.op==='delete')for(const el of rows()){
+   if(enabled()&&(p.op==='create'||p.op==='delete'))for(const el of rows()){
     const r=cardRect(el);if(r)positions.set(el.dataset.user,r);
    }
    return {seq:serial,at:performance.now(),op:p.op,id:p.id,name:typeof p.name==='string'?p.name.trim():null,group:p.group,
     enabled:flag(p.enabled),paused:flag(p.paused),oldPaused:flag(paused),ids:new Set((old||[]).map(x=>x.id)),
     old:flag((old||[]).find(x=>x.id===p.id)?.enabled),oldDeactivated:flag((old||[]).find(x=>x.id===p.id)?.is_deactivated),positions};
   }
+  function revealCreated(target,ticket){
+   const find=()=>rows().find(el=>el.dataset.user===target);
+   const row=find(),el=card(row);
+   if(!el?.getClientRects().length||q('dialog[open]'))return;
+   const r=el.getBoundingClientRect(),start=scrollY;
+   const visible=r.top>=0&&r.bottom<=innerHeight;
+   const distance=r.top+(Math.min(r.height,innerHeight)-innerHeight)/2;
+   const duration=media.matches?0:Math.min(440,230+Math.abs(distance)*.1);
+   const began=performance.now();
+   function show(){
+    frame=0;followY=null;
+    // A poll may have replaced the button during the scroll.
+    const current=find(),item=card(current);
+    if(!cardRect(current)||q('dialog[open]')||current.getAttribute('aria-pressed')!=='true')return;
+    current.focus({preventScroll:true});
+    if(!enabled())return;
+    if(visible&&performance.now()-ticket.at<=2500)reflow(rows(),ticket.positions);
+    animate(item,[{opacity:.3,transform:'translateY(-12px) scale(.97)',clipPath:'inset(0 0 78% round 15px)'},
+     {opacity:1,transform:'translateY(0) scale(1)',clipPath:'inset(0 0 0 round 15px)'}],355,'create');
+    animate(item,[{backgroundColor:'var(--tint-accent)',boxShadow:'inset 4px 0 var(--accent)'},
+     {boxShadow:'inset 0 0 transparent'}],650,'land',ease,false,110);
+   }
+   if(visible){show();return}
+   // Bound the trip even for a very long list. Only ignore our own scroll
+   // events. Any user input, navigation or filter change cancels the trip.
+   function step(now){
+    const t=duration?Math.min(1,Math.max(0,(now-began)/duration)):1;
+    window.scrollTo({top:start+distance*t*t*(3-2*t),behavior:'instant'});
+    followY=scrollY;
+    frame=requestAnimationFrame(t<1?step:show);
+   }
+   step(began);
+  }
   function finish(ticket,result,state){
-   if(!ticket||ticket.seq!==serial||!enabled()||!state||!result||result.ok===false||result.notice)return;
+   if(!ticket||ticket.seq!==serial||!active()||!state||!result||result.ok===false||result.notice)return;
    const next=state.users||state.profiles;
    if(!Array.isArray(next))return;
    const {op,id,positions}=ticket;
@@ -104,6 +146,7 @@
      (x.name??x.label)===ticket.name&&(ticket.group===undefined||(x.group??x.grp)===ticket.group)));
     if(matches.length!==1)return;
     target=matches[0].id;
+    if(!q('dialog[open]'))q('#users')?.dispatchEvent(new CustomEvent('pt-created',{detail:target}));
    }else if(op==='delete'){
     if(!ticket.ids.has(id)||next.some(x=>x.id===id))return;
    }else if(op==='global'){
@@ -117,7 +160,9 @@
    // Filter/decoration MutationObservers run before this paint. No deferred
    // token survives failures or polling. Do not autoscroll to hidden profiles.
    frame=requestAnimationFrame(()=>{
-    frame=0;if(!enabled()||ticket.seq!==serial)return;
+    frame=0;if(!active()||ticket.seq!==serial)return;
+    if(op==='create'){revealCreated(target,ticket);return}
+    if(!enabled())return;
     const list=rows();
     if(op==='delete'){
      const gone=positions.get(id);
@@ -125,15 +170,6 @@
      animate(ghost(gone,'remove'),[{opacity:1,transform:'scale(1)'},
       {opacity:0,transform:'scale(.96,.04)'}],245,'remove',glide,true);
      reflow(list,positions);
-    }else if(op==='create'){
-     const row=list.find(el=>el.dataset.user===target),el=card(row);
-     if(!cardRect(row))return;
-     if(performance.now()-ticket.at<=2500)reflow(list,positions);
-     // Reveal only the confirmed live row, never a copy of a profile.
-     animate(el,[{opacity:.3,transform:'translateY(-12px) scale(.97)',clipPath:'inset(0 0 78% round 15px)'},
-      {opacity:1,transform:'translateY(0) scale(1)',clipPath:'inset(0 0 0 round 15px)'}],355,'create');
-     animate(el,[{backgroundColor:'var(--tint-accent)',boxShadow:'inset 4px 0 var(--accent)'},
-      {boxShadow:'inset 0 0 transparent'}],520,'land',ease,false,110);
     }else{
      const row=list.find(el=>el.dataset.user===target);
      let el=op==='global'?q('#global'):card(row);
