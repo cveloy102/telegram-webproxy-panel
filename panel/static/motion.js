@@ -173,7 +173,11 @@
     animate(heading,[{clipPath:'inset(-4px 100% -4px -4px)'},
      {clipPath:'inset(-4px 0% -4px -4px)',offset:.87},
      {clipPath:'inset(-4px)'}],380,'title',glide);
-   }else enter(heading,'title',0,8);
+   }else if(box){
+    // A fallback font can wrap a title just before the display font loads.
+    // Keep its baseline fixed when switching back to a single line.
+    animate(heading,[{opacity:.35},{opacity:1}],240,'title');
+   }
    const stats=Array.from(q('.fc-stats')?.querySelectorAll('.fc-stat')||[]);
    if(direction<0)stats.reverse();
    stats.forEach((stat,i)=>enter(stat.querySelector('.fc-number'),'metric',0,7,40+i*45));
