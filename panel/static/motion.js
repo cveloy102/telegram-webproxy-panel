@@ -21,12 +21,17 @@
   ctx.document.addEventListener('visibilitychange',()=>{if(document.hidden)cancel()});
   const filter=e=>{if(e.target.closest?.('.pt-filter'))cancel()};
   root.addEventListener('input',filter);root.addEventListener('change',filter);
-  const rect=el=>{
+  const rect=(el,partial=false)=>{
    if(!el?.isConnected||!el.getClientRects().length||el.closest('[hidden]'))return null;
    const r=el.getBoundingClientRect();
-   if(r.width<2||r.height<2||r.top<0||r.left<0||r.bottom>innerHeight||r.right>innerWidth)return null;
+   if(r.width<2||r.height<2||r.left<0||r.right>innerWidth||r.bottom<=0||r.top>=innerHeight||(!partial&&(r.top<0||r.bottom>innerHeight)))return null;
    return {x:r.x,y:r.y,w:r.width,h:r.height};
   };
+  // AWG artwork is absolutely positioned relative to its whole row. A transform
+  // on the position:static inner button would become a new containing block
+  // and split it from its speed footer. Move the composite as one unit.
+  const card=row=>row?.closest('.pt-awg-row')||row;
+  const cardRect=row=>rect(card(row),true);
   function animate(el,frames,duration,type,easing=ease,remove=false,delay=0){
    if(!enabled()||!el?.isConnected||typeof el.animate!=='function'){if(remove)el?.remove();return}
    // Named, scoped animations make the real browser QA assertions meaningful.
@@ -44,7 +49,7 @@
   function begin(p,old,paused){
    cancel();
    if(!enabled()||!['create','delete','toggle','activate','deactivate','global'].includes(p.op))return null;
-   const list=rows(),positions=new Map(list.map(el=>[el.dataset.user,rect(el)]).filter(([,r])=>r));
+   const list=rows(),positions=new Map(list.map(el=>[el.dataset.user,cardRect(el)]).filter(([,r])=>r));
    const dialog=q('#dialog[open]'), source=rect(dialog?.querySelector('form button[type=submit],form button.fc-primary,.fc-primary'))||rect(dialog);
    return {seq:serial,at:performance.now(),op:p.op,id:p.id,name:typeof p.name==='string'?p.name.trim():null,group:p.group,
     enabled:p.enabled,paused:p.paused,oldPaused:paused,ids:new Set((old||[]).map(x=>x.id)),
@@ -83,24 +88,27 @@
      const el=ghost(gone,'remove');
      animate(el,[{opacity:.7,transform:'scale(1)'},{opacity:0,transform:'scale(.88,.65)'}],150,'remove',ease,true);
      for(const row of list){
-      const a=positions.get(row.dataset.user),b=rect(row);
+      const a=positions.get(row.dataset.user),b=cardRect(row);
       if(!a||!b||Math.abs(a.x-b.x)>.5||Math.abs(a.w-b.w)>.5||Math.abs(a.h-b.h)>2)continue;
-      const dy=a.y-b.y;if(Math.abs(dy)>.5)animate(row,[{transform:'translateY('+dy+'px)'},{transform:'translateY(0)'}],210,'flip');
+      const dy=a.y-b.y;if(Math.abs(dy)>.5)animate(card(row),[{transform:'translateY('+dy+'px)'},{transform:'translateY(0)'}],210,'flip');
      }
     }else if(op==='create'){
-     const row=list.find(el=>el.dataset.user===target),to=rect(row);
+     const row=list.find(el=>el.dataset.user===target),to=cardRect(row);
      if(!to)return;
      const from=ticket.source;
-     if(!from||performance.now()-ticket.at>2500){flare(row);return}
+     if(!from||performance.now()-ticket.at>2500){flare(card(row));return}
      const el=ghost(to,'create'),sx=Math.min(.52,from.w/to.w),sy=Math.min(.62,from.h/to.h);
      const dx=from.x+from.w/2-(to.x+to.w/2),dy=from.y+from.h/2-(to.y+to.h/2);
      animate(el,[{transform:`translate(${dx}px,${dy}px) scale(${sx},${sy})`,opacity:.74},
        {transform:'translate(0,-2px) scale(1.015)',opacity:.80,offset:.77},
        {transform:'translate(0,0) scale(1)',opacity:0}],300,'create',spring,true);
-     flare(row,195);
+     flare(card(row),195);
     }else{
-     const el=op==='global'?q('#global'):list.find(el=>el.dataset.user===target);
-     if(rect(el))animate(el,[{transform:'scale(1)'},{transform:'scale(.985)',offset:.38},{transform:'scale(1)'}],175,'toggle',spring);
+     const row=list.find(el=>el.dataset.user===target);
+     let el=op==='global'?q('#global'):card(row);
+     if(op!=='global'&&!rect(el,true)&&q('#detail [data-rm-detail]')?.dataset.rmDetail===target)
+       el=q('#detail :is([data-toggle],[data-op=toggle],[data-op=activate],[data-op=deactivate])');
+     if(rect(el,true))animate(el,[{transform:'scale(1)'},{transform:'scale(.985)',offset:.38},{transform:'scale(1)'}],175,'toggle',spring);
     }
    });
   }

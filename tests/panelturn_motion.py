@@ -23,7 +23,7 @@ INIT="""()=>{
   const old=Element.prototype.animate;
   Element.prototype.animate=function(frames, opts){
     if(opts?.id?.startsWith('pt-')){
-      window.__motion.push({id:opts.id,row:this.dataset.user||null,
+      window.__motion.push({id:opts.id,row:this.dataset.user||this.querySelector('button[data-user]')?.dataset.user||null,
         synthetic:this.classList.contains('pt-motion-ghost'),
         hidden:this.getAttribute('aria-hidden'),inert:this.inert,
         text:this.classList.contains('pt-motion-ghost')?this.textContent:null,
